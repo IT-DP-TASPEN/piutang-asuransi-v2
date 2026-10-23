@@ -78,7 +78,12 @@ class CkpnJournal extends Model
 
     public function derivedTotalAmount(): ?string
     {
-        return $this->ckpnWorkpaper?->total_effective_ckpn_amount;
+        return $this->ckpnWorkpaper?->journalDeltaAmount();
+    }
+
+    public function isReversal(): bool
+    {
+        return str_starts_with((string) $this->total_amount, '-');
     }
 
     /**

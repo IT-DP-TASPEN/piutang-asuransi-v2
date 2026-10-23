@@ -6,6 +6,7 @@ use App\Actions\Ckpn\ValidateCkpnJournalCreationAction;
 use App\Models\CkpnJournal;
 use App\Models\CkpnWorkpaper;
 use App\Models\User;
+use Brick\Math\BigDecimal;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -135,6 +136,26 @@ class CreateCkpnJournalFromWorkpaperAction
                 'ckpn_journal' => 'One or more selected CKPN Workpapers already have blocking CKPN Journals.',
             ]);
         }
+
+        $workpapers->each(function (CkpnWorkpaper $workpaper): void {
+            $previousJournal = $workpaper->previousJournaledWorkpaper()?->journals()
+                ->whereIn('status', CkpnJournal::blockingWorkpaperJournalStatuses())
+                ->latest('id')
+                ->first();
+
+            // The delta is against the previous balance, so that balance must be booked first.
+            if ($previousJournal instanceof CkpnJournal && $previousJournal->status !== CkpnJournal::STATUS_GL_TO_GL_EXECUTED) {
+                throw ValidationException::withMessages([
+                    'ckpn_journal' => 'The previous period CKPN Journal must be GL-to-GL executed before journaling this period.',
+                ]);
+            }
+
+            if (BigDecimal::of($workpaper->journalDeltaAmount() ?? '0')->isZero()) {
+                throw ValidationException::withMessages([
+                    'total_amount' => 'CKPN amount is unchanged from the previous period; no journal is needed.',
+                ]);
+            }
+        });
     }
 
     private function hasBlockingJournal(CkpnWorkpaper $workpaper): bool
@@ -170,7 +191,7 @@ class CreateCkpnJournalFromWorkpaperAction
         return [
             'branch_office_id' => $workpaper->branch_office_id,
             'journal_date' => $data['journal_date'] ?? now()->toDateString(),
-            'total_amount' => $workpaper->total_effective_ckpn_amount,
+            'total_amount' => $workpaper->journalDeltaAmount(),
             'debit_account' => $data['debit_account'] ?? null,
             'credit_account' => $data['credit_account'] ?? null,
             'debit_narrative' => $data['debit_narrative'] ?? null,

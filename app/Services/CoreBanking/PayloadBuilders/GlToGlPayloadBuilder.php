@@ -26,7 +26,7 @@ class GlToGlPayloadBuilder
 
         return [
             'referenceNumber' => $referenceNumber,
-            'trxType' => 'SAKEP CKPN',
+            'trxType' => $journal->isReversal() ? 'R SAKEP CKPN' : 'SAKEP CKPN',
             'termType' => '',
             'termId' => 'FINCLOUD',
             'receiptNumber' => $receiptNumber,
@@ -52,6 +52,6 @@ class GlToGlPayloadBuilder
 
     private function formatAmount(string $amount): string
     {
-        return (string) BigDecimal::of($amount)->toScale(2, RoundingMode::HalfUp);
+        return (string) BigDecimal::of($amount)->abs()->toScale(2, RoundingMode::HalfUp);
     }
 }

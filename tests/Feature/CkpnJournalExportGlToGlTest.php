@@ -16,6 +16,7 @@ use App\Models\GeneratedExport;
 use App\Models\GlToGlTransaction;
 use App\Models\InsuranceReceivable;
 use App\Models\User;
+use App\Services\CoreBanking\PayloadBuilders\GlToGlPayloadBuilder;
 use Database\Seeders\BranchOfficeSeeder;
 use Database\Seeders\ClaimStatusSeeder;
 use Database\Seeders\InsuranceCompanySeeder;
@@ -195,6 +196,70 @@ class CkpnJournalExportGlToGlTest extends TestCase
 
         $this->assertSame('120000.00', $journal->total_amount);
         $this->assertStringContainsString('Includes approved CKPN adjustments.', $journal->description);
+    }
+
+    public function test_ckpn_journal_books_only_the_difference_from_previous_period(): void
+    {
+        $this->seedDependencies();
+        $user = $this->userWithRole('accounting_maker', '000');
+        $january = $this->approvedWorkpaper(totalAmount: '10000000.00');
+        $january->forceFill(['period' => '2026-01-31'])->save();
+        $this->journalFor($january)->forceFill(['status' => CkpnJournal::STATUS_GL_TO_GL_EXECUTED])->save();
+        $february = $this->approvedWorkpaper(totalAmount: '12000000.00');
+        $february->forceFill(['period' => '2026-02-28'])->save();
+
+        $journal = app(CreateCkpnJournalFromWorkpaperAction::class)->handle($february, $user, [
+            'debit_account' => 'D-1',
+            'credit_account' => 'C-1',
+        ]);
+
+        $this->assertSame('2000000.00', $journal->total_amount);
+        $this->assertFalse($journal->isReversal());
+        $payload = app(GlToGlPayloadBuilder::class)->build($journal, 'REF', 'REF');
+        $this->assertSame('SAKEP CKPN', $payload['trxType']);
+        $this->assertSame('2000000.00', $payload['amount']);
+    }
+
+    public function test_ckpn_journal_reverses_decrease_from_previous_period(): void
+    {
+        $this->seedDependencies();
+        $user = $this->userWithRole('accounting_maker', '000');
+        $january = $this->approvedWorkpaper(totalAmount: '12000000.00');
+        $january->forceFill(['period' => '2026-01-31'])->save();
+        $januaryJournal = $this->journalFor($january);
+        $february = $this->approvedWorkpaper(totalAmount: '10000000.00');
+        $february->forceFill(['period' => '2026-02-28'])->save();
+
+        try {
+            app(CreateCkpnJournalFromWorkpaperAction::class)->handle($february, $user);
+            $this->fail('Journal must wait for the previous period to be executed.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('ckpn_journal', $exception->errors());
+        }
+
+        $januaryJournal->forceFill(['status' => CkpnJournal::STATUS_GL_TO_GL_EXECUTED])->save();
+        $journal = app(CreateCkpnJournalFromWorkpaperAction::class)->handle($february, $user);
+
+        $this->assertSame('-2000000.00', $journal->total_amount);
+        $this->assertTrue($journal->isReversal());
+        $payload = app(GlToGlPayloadBuilder::class)->build($journal, 'REF', 'REF');
+        $this->assertSame('R SAKEP CKPN', $payload['trxType']);
+        $this->assertSame('2000000.00', $payload['amount']);
+    }
+
+    public function test_ckpn_journal_is_blocked_when_amount_is_unchanged(): void
+    {
+        $this->seedDependencies();
+        $user = $this->userWithRole('accounting_maker', '000');
+        $january = $this->approvedWorkpaper(totalAmount: '10000000.00');
+        $january->forceFill(['period' => '2026-01-31'])->save();
+        $this->journalFor($january)->forceFill(['status' => CkpnJournal::STATUS_GL_TO_GL_EXECUTED])->save();
+        $february = $this->approvedWorkpaper(totalAmount: '10000000.00');
+        $february->forceFill(['period' => '2026-02-28'])->save();
+
+        $this->expectException(ValidationException::class);
+
+        app(CreateCkpnJournalFromWorkpaperAction::class)->handle($february, $user);
     }
 
     public function test_ckpn_journal_creation_is_accounting_maker_only(): void

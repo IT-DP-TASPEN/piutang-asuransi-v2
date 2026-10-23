@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -120,6 +122,37 @@ class CkpnWorkpaper extends Model
     public function branchScopeKey(): string
     {
         return self::branchScopeKeyFor($this->branch_office_id === null ? null : (int) $this->branch_office_id);
+    }
+
+    /**
+     * Latest earlier-cutoff workpaper in the same branch scope that has a live CKPN journal;
+     * its effective total is the CKPN balance already booked.
+     */
+    public function previousJournaledWorkpaper(): ?self
+    {
+        return self::query()
+            ->where('branch_scope_key', $this->branchScopeKey())
+            ->where('period', '<', self::normalizePeriod($this->period)->toDateString())
+            ->whereHas('journals', fn ($query) => $query->whereIn('status', CkpnJournal::blockingWorkpaperJournalStatuses()))
+            ->orderByDesc('period')
+            ->first();
+    }
+
+    /**
+     * Signed amount to journal: effective total minus the previously booked balance.
+     * Negative means the difference must be reversed.
+     */
+    public function journalDeltaAmount(): ?string
+    {
+        if ($this->total_effective_ckpn_amount === null) {
+            return null;
+        }
+
+        $booked = $this->previousJournaledWorkpaper()?->total_effective_ckpn_amount ?? '0';
+
+        return (string) BigDecimal::of($this->total_effective_ckpn_amount)
+            ->minus($booked)
+            ->toScale(2, RoundingMode::HalfUp);
     }
 
     public function safeForGeneration(): bool
