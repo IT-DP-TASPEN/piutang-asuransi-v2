@@ -65,6 +65,7 @@ return [
         // Fincloud Web is served over HTTPS with a self-signed certificate on an internal IP.
         'verify_ssl' => (bool) env('FINCLOUD_WEB_VERIFY_SSL', true),
         'timeout' => (int) env('FINCLOUD_WEB_TIMEOUT', 15),
+        'collectability_rpa_enabled' => (bool) env('FINCLOUD_WEB_COLLECTABILITY_RPA_ENABLED', true),
     ],
 
 ];

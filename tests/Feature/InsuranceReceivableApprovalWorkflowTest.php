@@ -507,6 +507,32 @@ class InsuranceReceivableApprovalWorkflowTest extends TestCase
         $this->assertSame('SKIPPED', $receivable->stageLogs()->where('event', 'collectability_rpa_succeeded')->latest('id')->firstOrFail()->metadata['status']);
     }
 
+    public function test_collectability_rpa_does_nothing_when_feature_gate_is_off(): void
+    {
+        Queue::fake();
+        config(['services.fincloud_web.collectability_rpa_enabled' => false]);
+        Http::fake(['http://core.test/inquiry/detail/loan' => Http::response($this->loanResponse('4'))]);
+        $maker = $this->userWithRole('branch_maker', '001');
+        $receivable = app(AutoSubmitInsuranceReceivableForInitialApprovalAction::class)
+            ->handle($this->receivableFor($maker), $maker);
+        foreach (['branch_approver' => '001', 'insurance_approver' => '000', 'business_approver' => '000'] as $role => $branch) {
+            $receivable = app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $this->userWithRole($role, $branch));
+        }
+
+        $this->assertSame(InsuranceReceivable::WORKFLOW_STATUS_COLLECTABILITY_CONFIRMATION_PENDING, $receivable->workflow_status);
+        Queue::assertNotPushed(RunKolekRpaJob::class, fn (RunKolekRpaJob $job): bool => $job->operation === RunKolekRpaJob::OPERATION_COLLECTABILITY);
+        $this->assertStringContainsString('Collectability RPA disabled', $receivable->stageLogs()->where('event', 'initial_approval_chain_completed')->latest('id')->value('description'));
+
+        $this->configureRpa();
+        config(['services.fincloud_web.collectability_rpa_enabled' => false]);
+        Http::fake();
+        $this->runRpa($receivable, RunKolekRpaJob::OPERATION_COLLECTABILITY);
+
+        Http::assertNothingSent();
+        $this->assertFalse(RunKolekRpaJob::isApplicable($receivable, RunKolekRpaJob::OPERATION_COLLECTABILITY));
+        $this->assertFalse($receivable->stageLogs()->where('event', 'like', 'collectability_rpa_%')->exists());
+    }
+
     private function configureRpa(): void
     {
         config(['services.fincloud_web' => [

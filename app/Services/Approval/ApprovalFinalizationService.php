@@ -49,6 +49,7 @@ class ApprovalFinalizationService
         }
 
         $fromStatus = $receivable->workflow_status;
+        $rpaEnabled = (bool) config('services.fincloud_web.collectability_rpa_enabled', true);
 
         $receivable->forceFill([
             'workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_COLLECTABILITY_CONFIRMATION_PENDING,
@@ -60,12 +61,16 @@ class ApprovalFinalizationService
             event: 'initial_approval_chain_completed',
             fromStatus: $fromStatus,
             toStatus: InsuranceReceivable::WORKFLOW_STATUS_COLLECTABILITY_CONFIRMATION_PENDING,
-            description: 'Initial formation approval chain completed. Collectability RPA queued; awaiting IT confirmation of collectability 5 and branch OPER repayment account.',
+            description: $rpaEnabled
+                ? 'Initial formation approval chain completed. Collectability RPA queued; awaiting IT confirmation of collectability 5 and branch OPER repayment account.'
+                : 'Initial formation approval chain completed. Collectability RPA disabled; change collectability to 5 manually in Fincloud, then await IT confirmation of collectability 5 and branch OPER repayment account.',
             actor: $actor,
             approvalRequest: $approvalRequest,
         );
 
-        RunKolekRpaJob::dispatch($receivable->id, RunKolekRpaJob::OPERATION_COLLECTABILITY)->afterCommit();
+        if ($rpaEnabled) {
+            RunKolekRpaJob::dispatch($receivable->id, RunKolekRpaJob::OPERATION_COLLECTABILITY)->afterCommit();
+        }
     }
 
     private function finalizeAccountingValidation(ApprovalRequest $approvalRequest, User $actor, ?string $notes): void
