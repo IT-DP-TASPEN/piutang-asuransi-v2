@@ -58,7 +58,7 @@ class ReceivablePaymentsRelationManager extends RelationManager
                     ->schema([
                         Select::make('payment_source')
                             ->label('Payment Source')
-                            ->options(ReceivablePaymentRequest::paymentSourceOptions())
+                            ->options(ReceivablePaymentRequest::availablePaymentSourceOptions())
                             ->required()
                             ->live()
                             ->afterStateUpdated(function (Set $set, ?string $state): void {

@@ -169,7 +169,7 @@ class SubmitReceivablePaymentRequestAction
 
     private function validatedPaymentSource(mixed $paymentSource): string
     {
-        if (! is_string($paymentSource) || ! array_key_exists($paymentSource, ReceivablePaymentRequest::paymentSourceOptions())) {
+        if (! is_string($paymentSource) || ! array_key_exists($paymentSource, ReceivablePaymentRequest::availablePaymentSourceOptions())) {
             throw ValidationException::withMessages([
                 'payment_source' => 'Payment source is required.',
             ]);

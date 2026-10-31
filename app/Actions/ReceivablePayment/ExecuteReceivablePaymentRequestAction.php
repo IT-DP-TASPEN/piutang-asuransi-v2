@@ -97,6 +97,12 @@ class ExecuteReceivablePaymentRequestAction
                 ]);
             }
 
+            if (! array_key_exists($locked->payment_source, ReceivablePaymentRequest::availablePaymentSourceOptions())) {
+                throw ValidationException::withMessages([
+                    'payment_source' => 'Payment source is currently disabled. Reject this request.',
+                ]);
+            }
+
             if (! $user->can('approve', $locked)) {
                 throw ValidationException::withMessages([
                     'permission' => 'Only accounting approver can approve receivable payment requests.',

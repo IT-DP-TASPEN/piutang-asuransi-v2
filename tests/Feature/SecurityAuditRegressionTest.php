@@ -242,6 +242,7 @@ class SecurityAuditRegressionTest extends TestCase
     public function test_receivable_payment_gl_without_core_response_code_is_not_retried(): void
     {
         $this->fakeCore([Http::response('', 504), Http::response(['responseCode' => '00'])]);
+        config(['core_banking.mandiri_02_payment_enabled' => true]);
         $maker = $this->userWithRole('accounting_maker', '000');
         $approver = $this->userWithRole('accounting_approver', '000');
         $receivable = InsuranceReceivable::factory()->create([

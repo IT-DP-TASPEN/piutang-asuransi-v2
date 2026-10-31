@@ -63,6 +63,22 @@ class ReceivablePaymentRequest extends Model
     }
 
     /**
+     * Payment sources a maker may submit now; paymentSourceOptions() still labels existing requests.
+     *
+     * @return array<string, string>
+     */
+    public static function availablePaymentSourceOptions(): array
+    {
+        $options = self::paymentSourceOptions();
+
+        if (! config('core_banking.mandiri_02_payment_enabled')) {
+            unset($options[self::PAYMENT_SOURCE_CURRENT_ACCOUNT_MANDIRI_02]);
+        }
+
+        return $options;
+    }
+
+    /**
      * @return array<string, string>
      */
     public static function statusOptions(): array

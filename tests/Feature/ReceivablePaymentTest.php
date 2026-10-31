@@ -39,6 +39,7 @@ class ReceivablePaymentTest extends TestCase
         config([
             'core_banking.base_url' => 'http://core.test',
             'core_banking.signature_secret' => 'secret-key',
+            'core_banking.mandiri_02_payment_enabled' => true,
         ]);
         Carbon::setTestNow('2026-07-07 10:20:30');
         $this->seedDependencies();
@@ -75,6 +76,35 @@ class ReceivablePaymentTest extends TestCase
         $this->assertSame(ApprovalRequest::STATUS_SUBMITTED, $approval->status);
         $this->assertSame('accounting_approver', ApprovalStep::query()->sole()->role_name);
         Http::assertNothingSent();
+    }
+
+    public function test_mandiri_02_payment_source_is_blocked_when_feature_gate_is_off(): void
+    {
+        Http::fake();
+        $maker = $this->userWithRole('accounting_maker', '000');
+        $approver = $this->userWithRole('accounting_approver', '000');
+        $receivable = $this->receivable();
+        $pending = $this->submitCurrentAccountRequest($receivable, $maker, '2500.00');
+        config(['core_banking.mandiri_02_payment_enabled' => false]);
+
+        $this->assertArrayNotHasKey(ReceivablePaymentRequest::PAYMENT_SOURCE_CURRENT_ACCOUNT_MANDIRI_02, ReceivablePaymentRequest::availablePaymentSourceOptions());
+
+        try {
+            app(ExecuteReceivablePaymentRequestAction::class)->handle($pending, $approver);
+            $this->fail('Disabled payment source was executed.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('payment_source', $exception->errors());
+        }
+
+        $pending->forceFill(['status' => ReceivablePaymentRequest::STATUS_CANCELLED])->save();
+        $this->expectException(ValidationException::class);
+
+        try {
+            $this->submitCurrentAccountRequest($receivable, $maker, '2500.00');
+        } finally {
+            $this->assertDatabaseCount('gl_to_gl_transactions', 0);
+            Http::assertNothingSent();
+        }
     }
 
     public function test_maker_debtor_saving_submit_reinquires_and_stores_snapshot(): void
