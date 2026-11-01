@@ -121,13 +121,6 @@ class CkpnWorkpaperPolicy
             && $ckpnWorkpaper->status === CkpnWorkpaper::STATUS_SUBMITTED;
     }
 
-    public function createJournal(User $user, CkpnWorkpaper $ckpnWorkpaper): bool
-    {
-        return $this->can($user, 'CreateJournal')
-            && $this->canAccessRecord($user, $ckpnWorkpaper)
-            && $ckpnWorkpaper->status === CkpnWorkpaper::STATUS_APPROVED;
-    }
-
     public function generateExport(User $user, CkpnWorkpaper $ckpnWorkpaper): bool
     {
         return $this->can($user, 'GenerateExport')

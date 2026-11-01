@@ -35,14 +35,9 @@ class GenerateMonthlyCkpnWorkpaperAction
                 ]);
             }
 
-            if (
-                $workpaper->items()->whereHas('adjustments')->exists()
-                || $workpaper->journals()->exists()
-                || $workpaper->generatedExports()->exists()
-                || $workpaper->glToGlTransactions()->exists()
-            ) {
+            if ($workpaper->items()->whereHas('adjustments')->exists()) {
                 throw ValidationException::withMessages([
-                    'status' => 'CKPN workpaper cannot be regenerated after adjustments or outputs exist.',
+                    'status' => 'CKPN workpaper cannot be regenerated after adjustments exist.',
                 ]);
             }
 

@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Actions\CkpnJournal\ExecuteGlToGlTransferAction;
 use App\Actions\ClaimStatusChangeRequest\ApproveClaimStatusChangeRequestAction;
 use App\Actions\ClaimStatusChangeRequest\CreateAndSubmitClaimStatusChangeFromReceivableAction;
 use App\Actions\CoreBanking\ResolveCoreTransactionOutcomeAction;
@@ -19,16 +18,13 @@ use App\Filament\Resources\InsuranceReceivables\Pages\EditInsuranceReceivable;
 use App\Filament\Resources\InsuranceReceivables\Pages\ViewInsuranceReceivable;
 use App\Filament\Resources\InsuranceReceivables\RelationManagers\DocumentsRelationManager;
 use App\Filament\Resources\Users\Pages\EditUser;
-use App\Jobs\ExecuteGlToGlJob;
 use App\Jobs\GenerateCkpnWorkpaperJob;
 use App\Models\ApiIntegrationLog;
 use App\Models\ApprovalRequest;
 use App\Models\BranchOffice;
-use App\Models\CkpnJournal;
 use App\Models\CkpnWorkpaper;
 use App\Models\ClaimDocumentType;
 use App\Models\ClaimStatus;
-use App\Models\GeneratedExport;
 use App\Models\GlToGlTransaction;
 use App\Models\InsuranceCompany;
 use App\Models\InsuranceReceivable;
@@ -36,8 +32,6 @@ use App\Models\InsuranceReceivableInstallmentRepayment;
 use App\Models\ReceivablePaymentRequest;
 use App\Models\User;
 use App\Services\Approval\ApprovalService;
-use App\Services\CoreBanking\CoreBankingClient;
-use App\Services\CoreBanking\CoreBankingSignatureGenerator;
 use App\Services\InsuranceReceivable\ResolveClaimDocumentChecklist;
 use App\Services\KolekRpa\KolekRpaClient;
 use App\Support\Export\SafeXlsxRow;
@@ -50,7 +44,6 @@ use Database\Seeders\InsuranceCoverLetterSettingSeeder;
 use Database\Seeders\RolePermissionSeeder;
 use Filament\Actions\Testing\TestAction;
 use Illuminate\Auth\SessionGuard;
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Auth;
@@ -151,20 +144,11 @@ class SecurityAuditRegressionTest extends TestCase
         app(StoreClaimDocumentAction::class)->handle($receivable, $type, 'insurance-cover-letters/insurance-cover-letter-1.pdf', 'x.pdf', $attacker);
     }
 
-    public function test_stale_session_is_rejected_on_livewire_update_and_downloads(): void
+    public function test_stale_session_is_rejected_on_livewire_update(): void
     {
-        Storage::fake('local');
         $admin = User::factory()->create(['password' => Hash::make('OldSecret#2026')]);
         $admin->assignRole('super_admin');
         $target = User::factory()->create(['name' => 'Original Name']);
-        Storage::disk('local')->put('exports/stale.xlsx', 'DUMMY');
-        $export = GeneratedExport::query()->create([
-            'exportable_type' => User::class, 'exportable_id' => $target->id,
-            'export_type' => GeneratedExport::TYPE_CKPN_WORKPAPER_ITEMS_XLSX,
-            'file_path' => 'exports/stale.xlsx', 'status' => GeneratedExport::STATUS_GENERATED,
-            'generated_by' => $admin->id, 'generated_at' => now(),
-        ]);
-
         // Resolve the user from the session cookie, not actingAs, like a stolen session would.
         $this->withSession(['login_web_'.sha1(SessionGuard::class) => $admin->id]);
         Auth::forgetGuards();
@@ -186,57 +170,6 @@ class SecurityAuditRegressionTest extends TestCase
             ]],
         ]);
         $this->assertSame('Original Name', $target->fresh()->name);
-
-        Auth::forgetGuards();
-        $this->get("/generated-exports/{$export->id}/download")->assertRedirect();
-    }
-
-    public function test_ckpn_gl_without_core_response_code_is_not_retried(): void
-    {
-        $this->fakeCore([Http::response('', 503), Http::response(['responseCode' => '00'])]);
-        [$journal, $user] = $this->approvedJournal();
-
-        $first = app(ExecuteGlToGlTransferAction::class)->handle($journal, $user);
-        $this->assertSame(GlToGlTransaction::STATUS_UNKNOWN_TIMEOUT, $first->status);
-        $this->assertSame(GlToGlTransaction::RESOLUTION_STATUS_RECONCILIATION_REQUIRED, $first->resolution_status);
-
-        $this->assertValidationBlocked(fn () => app(ExecuteGlToGlTransferAction::class)->handle($journal->refresh(), $user));
-        $this->assertCount(1, $this->coreReferences);
-    }
-
-    public function test_ckpn_gl_definite_rejection_is_retried_with_new_reference(): void
-    {
-        $this->fakeCore([Http::response(['responseCode' => '51', 'description' => 'Rejected']), Http::response(['responseCode' => '00'])]);
-        [$journal, $user] = $this->approvedJournal();
-
-        $this->assertSame(GlToGlTransaction::STATUS_FAILED, app(ExecuteGlToGlTransferAction::class)->handle($journal, $user)->status);
-        $this->assertSame(GlToGlTransaction::STATUS_SUCCESS, app(ExecuteGlToGlTransferAction::class)->handle($journal->refresh(), $user)->status);
-        $this->assertSame(["CKPNJ{$journal->id}001", "CKPNJ{$journal->id}002"], $this->coreReferences);
-    }
-
-    public function test_ckpn_gl_pending_attempt_after_worker_death_is_not_retried(): void
-    {
-        $this->fakeCore([Http::response(['responseCode' => '00'])]);
-        [$journal, $user] = $this->approvedJournal();
-        $this->app->bind(CoreBankingClient::class, fn ($app) => new class($app->make(CoreBankingSignatureGenerator::class)) extends CoreBankingClient
-        {
-            public function transferGlToGl(array $payload, ?Model $related = null, ?User $requestedBy = null): array
-            {
-                parent::transferGlToGl($payload, $related, $requestedBy);
-
-                throw new RuntimeException('worker killed after send');
-            }
-        });
-        $job = new ExecuteGlToGlJob($journal->id, $user->id);
-
-        try {
-            app()->call([$job, 'handle']);
-        } catch (RuntimeException) {
-        }
-        $this->assertSame(GlToGlTransaction::STATUS_PENDING, GlToGlTransaction::query()->sole()->status);
-
-        $this->assertValidationBlocked(fn () => app()->call([$job, 'handle']));
-        $this->assertCount(1, $this->coreReferences);
     }
 
     public function test_receivable_payment_gl_without_core_response_code_is_not_retried(): void
@@ -383,9 +316,8 @@ class SecurityAuditRegressionTest extends TestCase
 
     public function test_core_outcome_resolution_refuses_settled_transactions(): void
     {
-        [$journal] = $this->approvedJournal();
-        $transaction = $journal->glToGlTransactions()->create([
-            'purpose' => GlToGlTransaction::PURPOSE_CKPN_JOURNAL,
+        $transaction = GlToGlTransaction::query()->create([
+            'purpose' => GlToGlTransaction::PURPOSE_EARLY_TERMINATION_REPAYMENT_TOP_UP,
             'attempt_no' => 1,
             'status' => GlToGlTransaction::STATUS_SUCCESS,
         ]);
@@ -554,28 +486,6 @@ class SecurityAuditRegressionTest extends TestCase
 
             return $responses[min($call++, count($responses) - 1)];
         }]);
-    }
-
-    /**
-     * @return array{CkpnJournal, User}
-     */
-    private function approvedJournal(): array
-    {
-        $branch = BranchOffice::query()->where('branch_code', '001')->firstOrFail();
-        $user = $this->userWithRole('accounting_approver', '001');
-        $workpaper = CkpnWorkpaper::query()->create([
-            'period' => '2026-05-15', 'branch_office_id' => $branch->id, 'status' => CkpnWorkpaper::STATUS_APPROVED,
-            'total_receivable_amount' => '1000000.00', 'total_calculated_ckpn_amount' => '777.00',
-            'total_adjustment_delta' => '0.00', 'total_effective_ckpn_amount' => '777.00', 'total_ckpn_amount' => '777.00',
-        ]);
-        $journal = CkpnJournal::query()->create([
-            'ckpn_workpaper_id' => $workpaper->id, 'branch_office_id' => $branch->id, 'journal_date' => '2026-05-31',
-            'total_amount' => '777.00', 'debit_account' => 'D-9', 'credit_account' => 'C-9',
-            'debit_narrative' => 'd', 'credit_narrative' => 'c', 'description' => 'regression',
-            'status' => CkpnJournal::STATUS_APPROVED,
-        ]);
-
-        return [$journal, $user];
     }
 
     private function userWithRole(string $role, string $branchCode): User

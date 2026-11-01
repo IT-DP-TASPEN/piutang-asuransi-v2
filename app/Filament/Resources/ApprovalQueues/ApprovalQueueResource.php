@@ -7,7 +7,6 @@ use App\Filament\Resources\ApprovalQueues\Tables\ApprovalQueueTable;
 use App\Models\ApprovalRequest;
 use App\Models\ApprovalStep;
 use App\Models\CkpnAdjustment;
-use App\Models\CkpnJournal;
 use App\Models\CkpnWorkpaper;
 use App\Models\ClaimStatusChangeRequest;
 use App\Models\InsuranceReceivable;
@@ -90,7 +89,6 @@ class ApprovalQueueResource extends Resource
                         ClaimStatusChangeRequest::class => ['insuranceReceivable.branchOffice', 'fromClaimStatus', 'toClaimStatus'],
                         ReceivablePaymentRequest::class => ['insuranceReceivable.branchOffice'],
                         CkpnWorkpaper::class => ['branchOffice'],
-                        CkpnJournal::class => ['branchOffice', 'ckpnWorkpaper.branchOffice'],
                         CkpnAdjustment::class => ['ckpnWorkpaper.branchOffice', 'ckpnWorkpaperItem'],
                     ]);
                 },
@@ -161,11 +159,6 @@ class ApprovalQueueResource extends Resource
             'Approve:CkpnAdjustment',
             'Reject:CkpnAdjustment',
             'Return:CkpnAdjustment',
-            'ViewAny:CkpnJournal',
-            'Submit:CkpnJournal',
-            'Approve:CkpnJournal',
-            'Reject:CkpnJournal',
-            'Return:CkpnJournal',
         ])->contains(fn (string $permission): bool => $user->can($permission));
     }
 
@@ -180,7 +173,6 @@ class ApprovalQueueResource extends Resource
             ApprovalRequest::WORKFLOW_MANUAL_EARLY_TERMINATION_VERIFICATION => 'Manual Early Termination Verification',
             ApprovalRequest::WORKFLOW_CLAIM_STATUS_UPDATE => 'Claim Status Update',
             ApprovalRequest::WORKFLOW_MONTHLY_CKPN_WORKPAPER => 'CKPN Workpaper',
-            ApprovalRequest::WORKFLOW_CKPN_JOURNAL_APPROVAL => 'CKPN Journal',
             ApprovalRequest::WORKFLOW_CKPN_ADJUSTMENT => 'CKPN Adjustment',
             ApprovalRequest::WORKFLOW_RECEIVABLE_PAYMENT => 'Receivable Payment',
         ];
@@ -285,7 +277,6 @@ class ApprovalQueueResource extends Resource
                             ->orWhere('cif_no', 'like', $like);
                     });
                 })
-                ->orWhereHasMorph('approvable', [CkpnJournal::class], fn (Builder $query) => $query->where('description', 'like', $like))
                 ->orWhereHasMorph('approvable', [CkpnAdjustment::class], function (Builder $query) use ($like): void {
                     $query->whereHas('ckpnWorkpaperItem', function (Builder $query) use ($like): void {
                         $query
@@ -306,7 +297,6 @@ class ApprovalQueueResource extends Resource
         return $query->where(function (Builder $query) use ($cutoffDate): void {
             $query
                 ->whereHasMorph('approvable', [CkpnWorkpaper::class], fn (Builder $query) => $query->whereDate('period', $cutoffDate))
-                ->orWhereHasMorph('approvable', [CkpnJournal::class], fn (Builder $query) => $query->whereHas('ckpnWorkpaper', fn (Builder $query) => $query->whereDate('period', $cutoffDate)))
                 ->orWhereHasMorph('approvable', [CkpnAdjustment::class], fn (Builder $query) => $query->whereHas('ckpnWorkpaper', fn (Builder $query) => $query->whereDate('period', $cutoffDate)));
         });
     }
@@ -477,12 +467,6 @@ class ApprovalQueueResource extends Resource
                 ->whereHasMorph('approvable', [CkpnWorkpaper::class], fn (Builder $query) => $query->where('status', CkpnWorkpaper::STATUS_SUBMITTED)));
         }
 
-        if ($user->can('Approve:CkpnJournal') || $user->can('Reject:CkpnJournal') || $user->can('Return:CkpnJournal')) {
-            $orWorkflow(fn (Builder $query) => $query
-                ->where('workflow_code', ApprovalRequest::WORKFLOW_CKPN_JOURNAL_APPROVAL)
-                ->whereHasMorph('approvable', [CkpnJournal::class], fn (Builder $query) => $query->where('status', CkpnJournal::STATUS_SUBMITTED)));
-        }
-
         if ($user->can('Approve:CkpnAdjustment') || $user->can('Reject:CkpnAdjustment') || $user->can('Return:CkpnAdjustment')) {
             $orWorkflow(fn (Builder $query) => $query
                 ->where('workflow_code', ApprovalRequest::WORKFLOW_CKPN_ADJUSTMENT)
@@ -514,11 +498,6 @@ class ApprovalQueueResource extends Resource
             ->orWhereHasMorph('approvable', [ClaimStatusChangeRequest::class], fn (Builder $query) => $query->whereHas('insuranceReceivable', fn (Builder $query) => $query->where('branch_office_id', $branchOfficeId)))
             ->orWhereHasMorph('approvable', [ReceivablePaymentRequest::class], fn (Builder $query) => $query->whereHas('insuranceReceivable', fn (Builder $query) => $query->where('branch_office_id', $branchOfficeId)))
             ->orWhereHasMorph('approvable', [CkpnWorkpaper::class], fn (Builder $query) => $query->where('branch_office_id', $branchOfficeId))
-            ->orWhereHasMorph('approvable', [CkpnJournal::class], fn (Builder $query) => $query
-                ->where('branch_office_id', $branchOfficeId)
-                ->orWhere(fn (Builder $query) => $query
-                    ->whereNull('branch_office_id')
-                    ->whereHas('ckpnWorkpaper', fn (Builder $query) => $query->where('branch_office_id', $branchOfficeId))))
             ->orWhereHasMorph('approvable', [CkpnAdjustment::class], fn (Builder $query) => $query->whereHas('ckpnWorkpaper', fn (Builder $query) => $query->where('branch_office_id', $branchOfficeId)));
     }
 

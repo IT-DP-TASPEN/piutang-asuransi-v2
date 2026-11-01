@@ -2,7 +2,6 @@
 
 namespace App\Filament\Resources\CkpnWorkpapers\Tables;
 
-use App\Actions\CkpnJournal\CreateCkpnJournalFromWorkpaperAction;
 use App\Actions\CkpnWorkpaper\ApproveCkpnWorkpaperAction;
 use App\Actions\CkpnWorkpaper\SubmitCkpnWorkpaperAction;
 use App\Filament\Resources\CkpnWorkpapers\CkpnWorkpaperResource;
@@ -187,35 +186,6 @@ class CkpnWorkpapersTable
                             Notification::make()
                                 ->success()
                                 ->title("{$approved->count()} CKPN Workpapers have been approved.")
-                                ->send();
-                        })
-                        ->deselectRecordsAfterCompletion(),
-                    BulkAction::make('createJournalsForSelectedWorkpapers')
-                        ->label('Create CKPN Journals')
-                        ->requiresConfirmation()
-                        ->modalDescription(fn (EloquentCollection $records): string => "You are about to create CKPN Journals for {$records->count()} approved CKPN Workpapers. Continue?")
-                        ->visible(fn (): bool => auth()->user()?->can('CreateJournal:CkpnWorkpaper') ?? false)
-                        ->action(function (EloquentCollection $records): void {
-                            $user = auth()->user();
-
-                            if (! $user instanceof User) {
-                                abort(403);
-                            }
-
-                            try {
-                                $journals = app(CreateCkpnJournalFromWorkpaperAction::class)->handleMany($records, $user);
-                            } catch (ValidationException $exception) {
-                                Notification::make()
-                                    ->danger()
-                                    ->title(collect($exception->errors())->flatten()->first() ?: $exception->getMessage())
-                                    ->send();
-
-                                return;
-                            }
-
-                            Notification::make()
-                                ->success()
-                                ->title("{$journals->count()} CKPN Journals have been created.")
                                 ->send();
                         })
                         ->deselectRecordsAfterCompletion(),

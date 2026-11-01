@@ -7,7 +7,6 @@ use App\Models\CkpnAdjustment;
 use App\Models\CkpnWorkpaperItem;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\ValidationException;
 
 class ApplyApprovedCkpnAdjustmentAction
 {
@@ -31,12 +30,6 @@ class ApplyApprovedCkpnAdjustmentAction
             $workpaper = $item->ckpnWorkpaper()
                 ->lockForUpdate()
                 ->firstOrFail();
-
-            if ($workpaper->journals()->exists() || $workpaper->generatedExports()->exists() || $workpaper->glToGlTransactions()->exists()) {
-                throw ValidationException::withMessages([
-                    'ckpn_workpaper_id' => 'CKPN adjustment cannot be approved after journal, export, or GL-to-GL output exists.',
-                ]);
-            }
 
             $item->forceFill([
                 'adjusted_ckpn_rate' => $adjustment->requested_adjusted_ckpn_rate,

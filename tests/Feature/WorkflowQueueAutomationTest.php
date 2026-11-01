@@ -2,9 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Actions\CkpnJournal\ApproveCkpnJournalAction;
-use App\Actions\CkpnJournal\ExecuteGlToGlTransferAction;
-use App\Actions\CkpnJournal\SubmitCkpnJournalAction;
 use App\Actions\ClaimStatusChangeRequest\ApproveClaimStatusChangeRequestAction;
 use App\Actions\ClaimStatusChangeRequest\CreateAndSubmitClaimStatusChangeFromReceivableAction;
 use App\Actions\InsuranceReceivable\ApproveInsuranceReceivableApprovalAction;
@@ -21,17 +18,12 @@ use App\Filament\Resources\InsuranceReceivables\Pages\EditInsuranceReceivable;
 use App\Filament\Resources\InsuranceReceivables\Pages\ViewInsuranceReceivable;
 use App\Filament\Resources\InsuranceReceivables\RelationManagers\StageLogsRelationManager;
 use App\Jobs\ExecuteEarlyTerminationJob;
-use App\Jobs\ExecuteGlToGlJob;
 use App\Jobs\RunLoanInquiryJob;
-use App\Models\ApiIntegrationLog;
 use App\Models\ApprovalRequest;
 use App\Models\BranchOffice;
-use App\Models\CkpnJournal;
-use App\Models\CkpnWorkpaper;
 use App\Models\ClaimStatus;
 use App\Models\ClaimStatusChangeRequest;
 use App\Models\EarlyTerminationTransaction;
-use App\Models\GlToGlTransaction;
 use App\Models\InsuranceCompany;
 use App\Models\InsuranceReceivable;
 use App\Models\User;
@@ -447,57 +439,6 @@ class WorkflowQueueAutomationTest extends TestCase
             ->assertActionVisible('updateClaimStatus');
     }
 
-    public function test_ckpn_journal_approval_queues_gl_to_gl_job(): void
-    {
-        $this->seedDependencies();
-        $maker = $this->userWithRole('accounting_maker', '000');
-        $approver = $this->userWithRole('accounting_approver', '000');
-        $journal = $this->submittedCkpnJournal($maker);
-
-        Queue::fake();
-        $journal = app(ApproveCkpnJournalAction::class)->handle($journal, $approver);
-
-        Queue::assertPushed(ExecuteGlToGlJob::class, fn (ExecuteGlToGlJob $job): bool => $job->ckpnJournalId === $journal->id);
-        $this->assertSame(CkpnJournal::STATUS_GL_TO_GL_QUEUED, $journal->status);
-    }
-
-    public function test_gl_to_gl_job_failure_stores_raw_response_and_uses_new_refs(): void
-    {
-        config(['core_banking.base_url' => 'http://core.test', 'core_banking.signature_secret' => 'secret-key']);
-        Carbon::setTestNow('2026-05-31 10:20:30');
-        $this->seedDependencies();
-        $maker = $this->userWithRole('accounting_maker', '000');
-        $journal = $this->submittedCkpnJournal($maker);
-        $journal->forceFill(['status' => CkpnJournal::STATUS_GL_TO_GL_QUEUED])->save();
-
-        Http::fake([
-            'http://core.test/trx/transfer/gl-to-gl' => Http::sequence()
-                ->push(['responseCode' => '05', 'unexpected' => ['reason' => 'temporary']])
-                ->push(['responseCode' => '00', 'description' => 'Success', 'unexpected' => ['voucher' => 'V-1']]),
-        ]);
-
-        (new ExecuteGlToGlJob($journal->id, $maker->id))->handle(app(ExecuteGlToGlTransferAction::class));
-
-        $first = GlToGlTransaction::query()->sole();
-        $this->assertSame(GlToGlTransaction::STATUS_FAILED, $first->status);
-        $this->assertSame(CkpnJournal::STATUS_GL_TO_GL_FAILED, $journal->refresh()->status);
-        $this->assertSame('temporary', $first->response_payload['data']['unexpected']['reason']);
-
-        (new ExecuteGlToGlJob($journal->id, $maker->id))->handle(app(ExecuteGlToGlTransferAction::class));
-
-        $second = GlToGlTransaction::query()->latest('id')->firstOrFail();
-        $this->assertNotSame($first->id, $second->id);
-        $this->assertSame('CKPNJ'.$journal->id.'001', $first->reference_number);
-        $this->assertSame('CKPNJ'.$journal->id.'002', $second->reference_number);
-        $this->assertSame($second->reference_number, $second->receipt_number);
-        $this->assertSame(GlToGlTransaction::STATUS_FAILED, $first->refresh()->status);
-        $this->assertSame(GlToGlTransaction::STATUS_SUCCESS, $second->status);
-        $this->assertSame(CkpnJournal::STATUS_GL_TO_GL_EXECUTED, $journal->refresh()->status);
-        $this->assertSame('V-1', $second->response_payload['data']['unexpected']['voucher']);
-
-        $this->assertSame('[masked]', ApiIntegrationLog::query()->latest('id')->firstOrFail()->request_headers['Signature']);
-    }
-
     public function test_view_page_exposes_workflow_actions_and_edit_page_hides_them(): void
     {
         $this->seedDependencies();
@@ -619,30 +560,6 @@ class WorkflowQueueAutomationTest extends TestCase
         ])->saveQuietly();
 
         return $receivable->refresh();
-    }
-
-    private function submittedCkpnJournal(User $maker): CkpnJournal
-    {
-        $branch = BranchOffice::query()->where('branch_code', '001')->firstOrFail();
-        $workpaper = CkpnWorkpaper::query()->create([
-            'period' => '2026-05-31',
-            'branch_office_id' => $branch->id,
-            'status' => CkpnWorkpaper::STATUS_APPROVED,
-            'total_receivable_amount' => '1000000.00',
-            'total_calculated_ckpn_amount' => '1000.00',
-            'total_adjustment_delta' => '0.00',
-            'total_effective_ckpn_amount' => '1000.00',
-            'total_ckpn_amount' => '1000.00',
-        ]);
-        $journal = CkpnJournal::query()->create([
-            'ckpn_workpaper_id' => $workpaper->id,
-            'branch_office_id' => $branch->id,
-            'journal_date' => '2026-05-31',
-            'total_amount' => '1000.00',
-            'status' => CkpnJournal::STATUS_DRAFT,
-        ]);
-
-        return app(SubmitCkpnJournalAction::class)->handle($journal, $maker);
     }
 
     private function contractResponse(string $amount, string $accountNumber): string

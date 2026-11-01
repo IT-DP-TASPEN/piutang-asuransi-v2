@@ -6,11 +6,9 @@ use App\Actions\Ckpn\CreateAllBranchCkpnWorkpapersAction;
 use App\Actions\Ckpn\GenerateMonthlyCkpnWorkpaperAction;
 use App\Actions\Ckpn\RecalculateCkpnWorkpaperAction;
 use App\Actions\CkpnAdjustment\ApproveCkpnAdjustmentAction;
-use App\Actions\CkpnAdjustment\CancelCkpnAdjustmentAction;
 use App\Actions\CkpnAdjustment\PrepareCkpnAdjustmentDataAction;
 use App\Actions\CkpnAdjustment\RejectCkpnAdjustmentAction;
 use App\Actions\CkpnAdjustment\SubmitCkpnAdjustmentAction;
-use App\Actions\CkpnJournal\CreateCkpnJournalFromWorkpaperAction;
 use App\Actions\CkpnWorkpaper\ApproveCkpnWorkpaperAction;
 use App\Actions\CkpnWorkpaper\SubmitCkpnWorkpaperAction;
 use App\Actions\InsuranceReceivable\CancelInsuranceReceivableAction;
@@ -19,7 +17,6 @@ use App\Models\ApprovalRequest;
 use App\Models\ApprovalStep;
 use App\Models\BranchOffice;
 use App\Models\CkpnAdjustment;
-use App\Models\CkpnJournal;
 use App\Models\CkpnWorkpaper;
 use App\Models\ClaimStatus;
 use App\Models\ClaimStatusChangeRequest;
@@ -256,7 +253,7 @@ class CkpnWorkpaperAndAdjustmentTest extends TestCase
         $this->assertSame('7000.00', $workpaper->total_receivable_amount);
     }
 
-    public function test_payment_after_locked_workpaper_does_not_mutate_existing_item_and_affects_next_generation(): void
+    public function test_payment_after_approved_workpaper_does_not_mutate_existing_item_and_affects_next_generation(): void
     {
         $this->seedDependencies();
         $branch = BranchOffice::query()->where('branch_code', '001')->firstOrFail();
@@ -267,16 +264,16 @@ class CkpnWorkpaperAndAdjustmentTest extends TestCase
         ]);
         $maker = $this->userWithRole('accounting_maker', '000');
 
-        $lockedWorkpaper = CkpnWorkpaper::query()->create(['period' => '2026-06-30', 'branch_office_id' => $branch->id]);
-        $lockedWorkpaper = app(GenerateMonthlyCkpnWorkpaperAction::class)->handle($lockedWorkpaper);
-        $lockedItem = $lockedWorkpaper->items()->sole();
-        $lockedWorkpaper->forceFill(['status' => CkpnWorkpaper::STATUS_LOCKED])->save();
+        $approvedWorkpaper = CkpnWorkpaper::query()->create(['period' => '2026-06-30', 'branch_office_id' => $branch->id]);
+        $approvedWorkpaper = app(GenerateMonthlyCkpnWorkpaperAction::class)->handle($approvedWorkpaper);
+        $approvedItem = $approvedWorkpaper->items()->sole();
+        $approvedWorkpaper->forceFill(['status' => CkpnWorkpaper::STATUS_APPROVED])->save();
 
         $this->recordSuccessfulPayment($receivable, $maker, '3000.00', '2026-07-01');
 
-        $this->assertSame('10000.00', $lockedItem->refresh()->receivable_amount);
-        $this->assertSame('10000.00', $lockedItem->refresh()->remaining_receivable_amount);
-        $this->assertSame('10000.00', $lockedWorkpaper->refresh()->total_receivable_amount);
+        $this->assertSame('10000.00', $approvedItem->refresh()->receivable_amount);
+        $this->assertSame('10000.00', $approvedItem->refresh()->remaining_receivable_amount);
+        $this->assertSame('10000.00', $approvedWorkpaper->refresh()->total_receivable_amount);
 
         $nextWorkpaper = CkpnWorkpaper::query()->create(['period' => '2026-07-31', 'branch_office_id' => $branch->id]);
         $nextWorkpaper = app(GenerateMonthlyCkpnWorkpaperAction::class)->handle($nextWorkpaper);
@@ -534,7 +531,7 @@ class CkpnWorkpaperAndAdjustmentTest extends TestCase
         $this->assertSame(0, ApprovalRequest::query()->count());
     }
 
-    public function test_bulk_approve_approves_selected_submitted_workpapers_without_creating_journals(): void
+    public function test_bulk_approve_approves_selected_submitted_workpapers(): void
     {
         $this->seedDependencies();
         $maker = $this->userWithRole('accounting_maker', '000');
@@ -551,7 +548,6 @@ class CkpnWorkpaperAndAdjustmentTest extends TestCase
             ->where('workflow_code', ApprovalRequest::WORKFLOW_MONTHLY_CKPN_WORKPAPER)
             ->where('status', ApprovalRequest::STATUS_APPROVED)
             ->count());
-        $this->assertSame(0, CkpnJournal::query()->count());
     }
 
     public function test_bulk_approve_fails_all_or_nothing_for_missing_active_approval(): void
@@ -636,107 +632,6 @@ class CkpnWorkpaperAndAdjustmentTest extends TestCase
         $this->assertSame(CkpnWorkpaper::STATUS_SUBMITTED, $first->refresh()->status);
         $this->assertSame(CkpnWorkpaper::STATUS_SUBMITTED, $second->refresh()->status);
         $this->assertSame(2, ApprovalRequest::query()->where('status', ApprovalRequest::STATUS_SUBMITTED)->count());
-    }
-
-    public function test_single_create_journal_allows_new_attempt_after_rejected_journal(): void
-    {
-        $this->seedDependencies();
-        $maker = $this->userWithRole('accounting_maker', '000');
-        $workpaper = $this->approvedWorkpaperForJournal('001', '2027-08-31');
-        $rejected = app(CreateCkpnJournalFromWorkpaperAction::class)->handle($workpaper, $maker);
-        $rejected->forceFill(['status' => CkpnJournal::STATUS_REJECTED])->save();
-
-        $new = app(CreateCkpnJournalFromWorkpaperAction::class)->handle($workpaper->refresh(), $maker);
-
-        $this->assertSame(CkpnJournal::STATUS_REJECTED, $rejected->refresh()->status);
-        $this->assertSame(CkpnJournal::STATUS_DRAFT, $new->status);
-        $this->assertSame(
-            [CkpnJournal::STATUS_REJECTED, CkpnJournal::STATUS_DRAFT],
-            $workpaper->journals()->orderBy('id')->pluck('status')->all(),
-        );
-    }
-
-    public function test_bulk_create_journals_creates_drafts_and_no_approval_requests(): void
-    {
-        $this->seedDependencies();
-        $maker = $this->userWithRole('accounting_maker', '000');
-        $first = $this->approvedWorkpaperForJournal('001', '2027-09-30');
-        $second = $this->approvedWorkpaperForJournal('002', '2027-09-30');
-
-        $journals = app(CreateCkpnJournalFromWorkpaperAction::class)->handleMany([$second, $first], $maker);
-
-        $this->assertSame([$first->id, $second->id], $journals->pluck('ckpn_workpaper_id')->all());
-        $this->assertSame([CkpnJournal::STATUS_DRAFT, CkpnJournal::STATUS_DRAFT], $journals->pluck('status')->all());
-        $this->assertSame($first->total_effective_ckpn_amount, $journals->first()->total_amount);
-        $this->assertSame(0, ApprovalRequest::query()
-            ->where('workflow_code', ApprovalRequest::WORKFLOW_CKPN_JOURNAL_APPROVAL)
-            ->count());
-    }
-
-    public function test_bulk_create_journals_fails_all_or_nothing_for_invalid_status_or_cutoff(): void
-    {
-        $this->seedDependencies();
-        $maker = $this->userWithRole('accounting_maker', '000');
-        $approved = $this->approvedWorkpaperForJournal('001', '2027-10-31');
-        $generated = $this->generatedWorkpaperForSubmit('002', '2027-10-31');
-
-        try {
-            app(CreateCkpnJournalFromWorkpaperAction::class)->handleMany([$approved, $generated], $maker);
-            $this->fail('Bulk create journal should fail for non-approved workpaper.');
-        } catch (ValidationException $exception) {
-            $this->assertSame(
-                '1 selected CKPN Workpapers are not eligible for CKPN Journal creation.',
-                collect($exception->errors())->flatten()->first(),
-            );
-        }
-
-        $this->assertSame(0, CkpnJournal::query()->count());
-
-        $otherCutoff = $this->approvedWorkpaperForJournal('003', '2027-10-15');
-
-        try {
-            app(CreateCkpnJournalFromWorkpaperAction::class)->handleMany([$approved, $otherCutoff], $maker);
-            $this->fail('Bulk create journal should fail for mixed cutoff dates.');
-        } catch (ValidationException $exception) {
-            $this->assertSame(
-                'Selected CKPN Workpapers must have the same cutoff date.',
-                collect($exception->errors())->flatten()->first(),
-            );
-        }
-
-        $this->assertSame(0, CkpnJournal::query()->count());
-    }
-
-    public function test_bulk_create_journals_blocks_active_journal_but_ignores_rejected_journal(): void
-    {
-        $this->seedDependencies();
-        $maker = $this->userWithRole('accounting_maker', '000');
-        $withRejected = $this->approvedWorkpaperForJournal('001', '2027-11-30');
-        $clean = $this->approvedWorkpaperForJournal('002', '2027-11-30');
-        $rejected = app(CreateCkpnJournalFromWorkpaperAction::class)->handle($withRejected, $maker);
-        $rejected->forceFill(['status' => CkpnJournal::STATUS_REJECTED])->save();
-
-        app(CreateCkpnJournalFromWorkpaperAction::class)->handleMany([$withRejected->refresh(), $clean], $maker);
-
-        $this->assertSame(CkpnJournal::STATUS_REJECTED, $rejected->refresh()->status);
-        $this->assertSame(3, CkpnJournal::query()->count());
-
-        $blocked = $this->approvedWorkpaperForJournal('003', '2027-12-31');
-        $other = $this->approvedWorkpaperForJournal('004', '2027-12-31');
-        app(CreateCkpnJournalFromWorkpaperAction::class)->handle($blocked, $maker);
-
-        try {
-            app(CreateCkpnJournalFromWorkpaperAction::class)->handleMany([$blocked->refresh(), $other], $maker);
-            $this->fail('Bulk create journal should fail when one workpaper has a blocking journal.');
-        } catch (ValidationException $exception) {
-            $this->assertSame(
-                'One or more selected CKPN Workpapers already have blocking CKPN Journals.',
-                collect($exception->errors())->flatten()->first(),
-            );
-        }
-
-        $this->assertSame(4, CkpnJournal::query()->count());
-        $this->assertSame(0, $other->journals()->count());
     }
 
     public function test_adjustment_requires_reason_and_approval_preserves_item_values(): void
@@ -832,38 +727,6 @@ class CkpnWorkpaperAndAdjustmentTest extends TestCase
 
         $this->assertSame('3.33', $item->refresh()->effective_ckpn_amount);
         $this->assertSame('3.33', $workpaper->refresh()->total_effective_ckpn_amount);
-    }
-
-    public function test_adjustment_approval_is_blocked_after_financial_output_exists(): void
-    {
-        $this->seedDependencies();
-        $maker = $this->userWithRole('accounting_maker', '000');
-        $approver = $this->userWithRole('accounting_approver', '000');
-        $branch = BranchOffice::query()->where('branch_code', '001')->firstOrFail();
-        $this->receivable($branch, ['receivable_formation_date' => '2026-01-01', 'receivable_amount' => '10000.00']);
-        $workpaper = CkpnWorkpaper::query()->create(['period' => '2026-06-30', 'branch_office_id' => $branch->id]);
-        $workpaper = app(GenerateMonthlyCkpnWorkpaperAction::class)->handle($workpaper);
-        $item = $workpaper->items()->sole();
-
-        $payload = app(PrepareCkpnAdjustmentDataAction::class)->handle([
-            'ckpn_workpaper_item_id' => $item->id,
-            'requested_adjusted_ckpn_amount' => '200.00',
-            'reason' => 'Late adjustment',
-        ], $maker);
-        $adjustment = CkpnAdjustment::query()->create($payload);
-        $adjustment = app(SubmitCkpnAdjustmentAction::class)->handle($adjustment, $maker);
-
-        CkpnJournal::query()->create([
-            'ckpn_workpaper_id' => $workpaper->id,
-            'branch_office_id' => $branch->id,
-            'journal_date' => '2026-06-30',
-            'total_amount' => $workpaper->total_effective_ckpn_amount,
-            'status' => CkpnJournal::STATUS_DRAFT,
-        ]);
-
-        $this->expectException(ValidationException::class);
-
-        app(ApproveCkpnAdjustmentAction::class)->handle($adjustment, $approver);
     }
 
     public function test_create_workpapers_preserves_cutoff_date_allows_same_month_and_prevents_duplicate_cutoff(): void
@@ -1367,42 +1230,6 @@ class CkpnWorkpaperAndAdjustmentTest extends TestCase
         $this->expectException(ValidationException::class);
 
         app(SubmitCkpnWorkpaperAction::class)->handle($workpaper, $maker);
-    }
-
-    public function test_draft_adjustment_blocks_journal_with_count_and_can_be_cancelled(): void
-    {
-        $this->seedDependencies();
-        $maker = $this->userWithRole('accounting_maker', '000');
-        $accountingMaker = $this->userWithRole('accounting_maker', '000');
-        $branch = BranchOffice::query()->where('branch_code', '001')->firstOrFail();
-        $this->receivable($branch, ['receivable_formation_date' => '2026-01-01', 'receivable_amount' => '10000.00']);
-        $workpaper = CkpnWorkpaper::query()->create(['period' => '2026-06-30', 'branch_office_id' => $branch->id]);
-        $workpaper = app(GenerateMonthlyCkpnWorkpaperAction::class)->handle($workpaper);
-        $workpaper->forceFill(['status' => CkpnWorkpaper::STATUS_APPROVED])->save();
-        $item = $workpaper->items()->sole();
-        $payload = app(PrepareCkpnAdjustmentDataAction::class)->handle([
-            'ckpn_workpaper_item_id' => $item->id,
-            'requested_adjusted_ckpn_amount' => '200.00',
-            'reason' => 'Draft blocker',
-        ], $maker);
-        $adjustment = CkpnAdjustment::query()->create($payload);
-
-        try {
-            app(CreateCkpnJournalFromWorkpaperAction::class)->handle($workpaper->refresh(), $accountingMaker);
-
-            $this->fail('Draft adjustment should block CKPN journal creation.');
-        } catch (ValidationException $exception) {
-            $message = collect($exception->errors())->flatten()->first();
-            $this->assertStringContainsString('1 CKPN Adjustments', $message);
-            $this->assertStringContainsString("#{$adjustment->id} (draft)", $message);
-        }
-
-        app(CancelCkpnAdjustmentAction::class)->handle($adjustment, $maker);
-
-        $journal = app(CreateCkpnJournalFromWorkpaperAction::class)->handle($workpaper->refresh(), $accountingMaker);
-
-        $this->assertSame(CkpnAdjustment::STATUS_CANCELLED, $adjustment->refresh()->status);
-        $this->assertSame($workpaper->total_effective_ckpn_amount, $journal->total_amount);
     }
 
     private function seedDependencies(): void

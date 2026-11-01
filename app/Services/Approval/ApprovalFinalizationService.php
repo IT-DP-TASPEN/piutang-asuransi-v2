@@ -4,11 +4,9 @@ namespace App\Services\Approval;
 
 use App\Actions\CkpnAdjustment\ApplyApprovedCkpnAdjustmentAction;
 use App\Actions\InsuranceReceivable\QueueEarlyTerminationAction;
-use App\Jobs\ExecuteGlToGlJob;
 use App\Jobs\RunKolekRpaJob;
 use App\Models\ApprovalRequest;
 use App\Models\CkpnAdjustment;
-use App\Models\CkpnJournal;
 use App\Models\ClaimStatusChangeRequest;
 use App\Models\InsuranceReceivable;
 use App\Models\User;
@@ -34,7 +32,6 @@ class ApprovalFinalizationService
             ApprovalRequest::WORKFLOW_CLAIM_SUBMISSION_BRANCH => $this->finalizeBranchSubmission($approvalRequest, $actor, $notes),
             ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION => $this->finalizeAccountingValidation($approvalRequest, $actor, $notes),
             ApprovalRequest::WORKFLOW_CLAIM_STATUS_UPDATE => $this->finalizeClaimStatusUpdate($approvalRequest, $actor, $notes),
-            ApprovalRequest::WORKFLOW_CKPN_JOURNAL_APPROVAL => $this->finalizeCkpnJournal($approvalRequest, $actor),
             ApprovalRequest::WORKFLOW_CKPN_ADJUSTMENT => $this->finalizeCkpnAdjustment($approvalRequest, $actor),
             default => null,
         };
@@ -193,23 +190,6 @@ class ApprovalFinalizationService
             actor: $actor,
             approvalRequest: $approvalRequest,
         );
-    }
-
-    private function finalizeCkpnJournal(ApprovalRequest $approvalRequest, User $actor): void
-    {
-        $journal = $approvalRequest->approvable;
-
-        if (! $journal instanceof CkpnJournal) {
-            return;
-        }
-
-        $journal->forceFill([
-            'status' => CkpnJournal::STATUS_GL_TO_GL_QUEUED,
-            'approved_by' => $actor->id,
-            'approved_at' => now(),
-        ])->save();
-
-        ExecuteGlToGlJob::dispatch($journal->id, $actor->id)->afterCommit();
     }
 
     private function finalizeCkpnAdjustment(ApprovalRequest $approvalRequest, User $actor): void

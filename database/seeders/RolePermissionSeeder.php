@@ -56,8 +56,6 @@ class RolePermissionSeeder extends Seeder
             'CkpnWorkpaper',
             'CkpnWorkpaperItem',
             'CkpnAdjustment',
-            'CkpnJournal',
-            'GeneratedExport',
             'GlToGlTransaction',
             'ApiIntegrationLog',
             'Role',
@@ -111,13 +109,7 @@ class RolePermissionSeeder extends Seeder
                 'Reject:CkpnAdjustment',
                 'Return:CkpnAdjustment',
                 'Cancel:CkpnAdjustment',
-                'CreateJournal:CkpnWorkpaper',
                 'GenerateExport:CkpnWorkpaper',
-                'Submit:CkpnJournal',
-                'Approve:CkpnJournal',
-                'Reject:CkpnJournal',
-                'Return:CkpnJournal',
-                'ExecuteGlToGl:CkpnJournal',
             ]);
 
         $permissions->each(fn (string $permission): Permission => Permission::query()->firstOrCreate([
@@ -189,10 +181,6 @@ class RolePermissionSeeder extends Seeder
             'View:CkpnWorkpaperItem',
             'ViewAny:CkpnAdjustment',
             'View:CkpnAdjustment',
-            'ViewAny:CkpnJournal',
-            'View:CkpnJournal',
-            'ViewAny:GeneratedExport',
-            'View:GeneratedExport',
             'ViewAny:ApiIntegrationLog',
             'View:ApiIntegrationLog',
         ];
@@ -213,15 +201,10 @@ class RolePermissionSeeder extends Seeder
             'Recalculate:CkpnWorkpaper',
             'Submit:CkpnWorkpaper',
             'GenerateExport:CkpnWorkpaper',
-            'Create:GeneratedExport',
             'Create:CkpnAdjustment',
             'Update:CkpnAdjustment',
             'Submit:CkpnAdjustment',
             'Cancel:CkpnAdjustment',
-            'CreateJournal:CkpnWorkpaper',
-            'Create:CkpnJournal',
-            'Update:CkpnJournal',
-            'Submit:CkpnJournal',
         ]);
 
         $roles->get('accounting_approver')->syncPermissions([
@@ -275,10 +258,6 @@ class RolePermissionSeeder extends Seeder
             'Approve:CkpnAdjustment',
             'Reject:CkpnAdjustment',
             'Return:CkpnAdjustment',
-            'Approve:CkpnJournal',
-            'Reject:CkpnJournal',
-            'Return:CkpnJournal',
-            'ExecuteGlToGl:CkpnJournal',
         ]);
 
         $roles->get('branch_maker')->syncPermissions([
@@ -304,10 +283,6 @@ class RolePermissionSeeder extends Seeder
             'View:CkpnWorkpaperItem',
             'ViewAny:CkpnAdjustment',
             'View:CkpnAdjustment',
-            'ViewAny:CkpnJournal',
-            'View:CkpnJournal',
-            'ViewAny:GeneratedExport',
-            'View:GeneratedExport',
             'Create:InsuranceReceivableDocument',
             'Update:InsuranceReceivableDocument',
             'Delete:InsuranceReceivableDocument',
@@ -336,10 +311,6 @@ class RolePermissionSeeder extends Seeder
             'View:CkpnWorkpaperItem',
             'ViewAny:CkpnAdjustment',
             'View:CkpnAdjustment',
-            'ViewAny:CkpnJournal',
-            'View:CkpnJournal',
-            'ViewAny:GeneratedExport',
-            'View:GeneratedExport',
             'ViewAny:ApprovalRequest',
             'View:ApprovalRequest',
             'ViewAny:ApprovalStep',

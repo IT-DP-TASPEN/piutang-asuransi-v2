@@ -8,8 +8,6 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 #[Fillable([
     'purpose',
-    'ckpn_journal_id',
-    'ckpn_workpaper_id',
     'insurance_receivable_id',
     'early_termination_balance_inquiry_id',
     'receivable_payment_request_id',
@@ -35,8 +33,6 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 ])]
 class GlToGlTransaction extends Model
 {
-    public const PURPOSE_CKPN_JOURNAL = 'ckpn_journal';
-
     public const PURPOSE_EARLY_TERMINATION_REPAYMENT_TOP_UP = 'early_termination_repayment_top_up';
 
     public const PURPOSE_EARLY_TERMINATION_FLAT_SPREAD_TOP_UP = 'early_termination_flat_spread_top_up';
@@ -102,22 +98,6 @@ class GlToGlTransaction extends Model
         }
 
         return $this->status === self::STATUS_FAILED && $this->resolution_status === null;
-    }
-
-    /**
-     * @return BelongsTo<CkpnJournal, $this>
-     */
-    public function ckpnJournal(): BelongsTo
-    {
-        return $this->belongsTo(CkpnJournal::class);
-    }
-
-    /**
-     * @return BelongsTo<CkpnWorkpaper, $this>
-     */
-    public function ckpnWorkpaper(): BelongsTo
-    {
-        return $this->belongsTo(CkpnWorkpaper::class);
     }
 
     /**

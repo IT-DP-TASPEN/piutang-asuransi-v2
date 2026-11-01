@@ -18,8 +18,6 @@ class GlToGlTransactionsTable
                 TextColumn::make('attempt_no')->label('Attempt')->sortable(),
                 TextColumn::make('reference_number')->searchable()->sortable(),
                 TextColumn::make('receipt_number')->searchable()->sortable(),
-                TextColumn::make('ckpnJournal.id')->label('Journal')->sortable(),
-                TextColumn::make('ckpnWorkpaper.period')->label('Tanggal Cutoff Workpaper')->date()->sortable(),
                 TextColumn::make('insuranceReceivable.loan_account_number')->label('Receivable loan account')->searchable(),
                 TextColumn::make('status')->badge()->sortable(),
                 TextColumn::make('resolution_status')->badge()->sortable(),
@@ -31,7 +29,6 @@ class GlToGlTransactionsTable
             ->filters([
                 SelectFilter::make('purpose')
                     ->options([
-                        GlToGlTransaction::PURPOSE_CKPN_JOURNAL => 'CKPN journal',
                         GlToGlTransaction::PURPOSE_EARLY_TERMINATION_REPAYMENT_TOP_UP => 'Early termination repayment top up',
                         GlToGlTransaction::PURPOSE_EARLY_TERMINATION_FLAT_SPREAD_TOP_UP => 'Early termination flat spread top up',
                         GlToGlTransaction::PURPOSE_EARLY_TERMINATION_CONTRACT_TOP_UP => 'Early termination contract top up',

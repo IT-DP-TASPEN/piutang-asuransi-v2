@@ -34,11 +34,6 @@ class CoreTransactionReferenceGenerator
         return $this->format('IRREP', [$insuranceReceivableId, $repaymentId], $attemptNo);
     }
 
-    public function ckpnJournal(int $journalId, int $attemptNo): string
-    {
-        return $this->format('CKPNJ', [$journalId], $attemptNo);
-    }
-
     /**
      * @param  list<int|string>  $parts
      */

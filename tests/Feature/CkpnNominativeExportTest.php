@@ -1,0 +1,303 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Actions\Ckpn\ExportCkpnNominativeAction;
+use App\Filament\Resources\CkpnWorkpapers\Pages\ListCkpnWorkpapers;
+use App\Models\BranchOffice;
+use App\Models\CkpnAdjustment;
+use App\Models\CkpnWorkpaper;
+use App\Models\CkpnWorkpaperItem;
+use App\Models\InsuranceReceivable;
+use App\Models\User;
+use Database\Seeders\BranchOfficeSeeder;
+use Database\Seeders\RolePermissionSeeder;
+use DateTimeInterface;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
+use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
+use OpenSpout\Reader\XLSX\Reader;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+use Tests\TestCase;
+
+class CkpnNominativeExportTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+
+        parent::tearDown();
+    }
+
+    public function test_nominative_covers_every_branch_for_the_cutoff_date(): void
+    {
+        $this->seedDependencies();
+        $user = $this->userWithRole('accounting_maker', '000');
+        $workpaper = $this->workpaper(CkpnWorkpaper::STATUS_APPROVED, '001');
+        $receivable = InsuranceReceivable::factory()->create([
+            'branch_office_id' => $workpaper->branch_office_id,
+            'branch_code' => '001',
+            'loan_account_number' => 'LIVE-LOAN',
+            'remaining_receivable_amount' => '999999.99',
+        ]);
+        $this->item($workpaper, [
+            'insurance_receivable_id' => $receivable->id,
+            'remaining_receivable_amount' => '777.77',
+            'claim_status_keterangan' => 'SNAPSHOT KETERANGAN',
+            'snapshot' => [
+                'source' => 'Insurance Receivable',
+                'date_of_death' => '2026-01-15',
+                'loan_alt_account_number' => 'SNAP-ALT',
+                'adjustment_delta' => '222.22',
+            ],
+        ]);
+        $other = $this->workpaper(CkpnWorkpaper::STATUS_APPROVED, '002');
+        $this->item($other, ['branch_code' => '002', 'customer_name' => 'Branch Two Customer', 'loan_account_number' => 'LOAN-002']);
+        $this->workpaper(CkpnWorkpaper::STATUS_REJECTED, '003');
+        $previous = $this->workpaper(CkpnWorkpaper::STATUS_APPROVED, '001', '2026-05-31');
+        $previous->forceFill(['total_effective_ckpn_amount' => '100.00'])->save();
+        $nextPeriod = $this->workpaper(CkpnWorkpaper::STATUS_APPROVED, '001', '2026-07-31');
+        $this->item($nextPeriod, ['customer_name' => 'Other Period Customer']);
+        $receivable->forceFill(['loan_account_number' => 'LIVE-CHANGED'])->save();
+
+        $response = app(ExportCkpnNominativeAction::class)->handle('2026-06-15', $user);
+        [$items, $summary] = $this->sheets($response);
+
+        $this->assertSame('attachment; filename=nominatif-ckpn-2026-06-15.xlsx', $response->headers->get('Content-Disposition'));
+        $this->assertCount(3, $items);
+        $this->assertSame($this->headers(), $items[0]);
+        $this->assertSame([1, 2], array_column(array_slice($items, 1), 0));
+        $this->assertSame(['001', '002'], array_column(array_slice($items, 1), 1));
+        $this->assertSame('SNAP-LOAN', $items[1][5]);
+        $this->assertSame('SNAP-ALT', $items[1][6]);
+        $this->assertSame('SNAPSHOT KETERANGAN', $items[1][11]);
+        $this->assertSame(777.77, $items[1][14]);
+        $this->assertEqualsWithDelta(0.125, $items[1][18], 0.0000001);
+        $this->assertSame(222.22, $items[1][20]);
+        $this->assertSame(150.30, $items[1][21]);
+        $this->assertInstanceOf(DateTimeInterface::class, $items[1][8]);
+        $this->assertSame('2026-01-15', $items[1][8]->format('Y-m-d'));
+        $this->assertSame('Branch Two Customer', $items[2][4]);
+        $this->assertNotContains('Other Period Customer', array_column($items, 4));
+
+        $this->assertSame(['Kode Cabang', 'Nama Cabang', 'Jumlah Debitur', 'Sisa Piutang', 'CKPN Periode Sebelumnya', 'CKPN Efektif', 'Selisih (Dijurnal)'], $summary[0]);
+        $this->assertEquals(['001', 1, 777.77, 100.0, 150.30, 50.30], [$summary[1][0], $summary[1][2], $summary[1][3], $summary[1][4], $summary[1][5], $summary[1][6]]);
+        $this->assertEquals(['002', 1, 1000.50, 0.0, 150.30, 150.30], [$summary[2][0], $summary[2][2], $summary[2][3], $summary[2][4], $summary[2][5], $summary[2][6]]);
+        $this->assertEquals(['TOTAL', 2, 1778.27, 100.0, 300.60, 200.60], [$summary[3][0], $summary[3][2], $summary[3][3], $summary[3][4], $summary[3][5], $summary[3][6]]);
+    }
+
+    public function test_nominative_requires_every_workpaper_approved_and_no_pending_adjustment(): void
+    {
+        $this->seedDependencies();
+        $user = $this->userWithRole('accounting_maker', '000');
+        $approved = $this->workpaper(CkpnWorkpaper::STATUS_APPROVED, '001');
+        $item = $this->item($approved);
+        $submitted = $this->workpaper(CkpnWorkpaper::STATUS_SUBMITTED, '002');
+
+        $this->assertExportBlocked($user, 'Not yet approved: 002');
+
+        $submitted->forceFill(['status' => CkpnWorkpaper::STATUS_APPROVED])->save();
+        $adjustment = CkpnAdjustment::query()->create([
+            'ckpn_workpaper_id' => $approved->id,
+            'ckpn_workpaper_item_id' => $item->id,
+            'requested_by' => $user->id,
+            'status' => CkpnAdjustment::STATUS_DRAFT,
+            'calculated_ckpn_rate' => '15.0000',
+            'calculated_ckpn_amount' => '150.30',
+            'requested_adjusted_ckpn_rate' => '20.0000',
+            'requested_adjusted_ckpn_amount' => '200.00',
+            'reason' => 'Pending',
+        ]);
+
+        $this->assertExportBlocked($user, 'adjustments are still pending for: 001');
+
+        $adjustment->forceFill(['status' => CkpnAdjustment::STATUS_CANCELLED])->save();
+
+        $this->assertCount(2, $this->sheets(app(ExportCkpnNominativeAction::class)->handle('2026-06-15', $user))[0]);
+    }
+
+    public function test_nominative_is_central_only_and_downloads_from_list_page(): void
+    {
+        $this->seedDependencies();
+        $central = $this->userWithRole('accounting_maker', '000');
+        $branch = $this->userWithRole('branch_maker', '001');
+        $this->item($this->workpaper(CkpnWorkpaper::STATUS_APPROVED, '001'));
+
+        $this->assertTrue(ExportCkpnNominativeAction::canExport($central));
+        $this->assertFalse(ExportCkpnNominativeAction::canExport($branch));
+        $this->assertSame(['2026-06-15' => '15 Jun 2026'], ExportCkpnNominativeAction::periodOptions());
+        $this->expectException(ValidationException::class);
+
+        try {
+            Livewire::actingAs($central)
+                ->test(ListCkpnWorkpapers::class)
+                ->callAction('downloadNominative', ['period' => '2026-06-15'])
+                ->assertFileDownloaded('nominatif-ckpn-2026-06-15.xlsx');
+
+            Livewire::actingAs($branch)
+                ->test(ListCkpnWorkpapers::class)
+                ->assertActionHidden('downloadNominative');
+        } finally {
+            app(ExportCkpnNominativeAction::class)->handle('2026-06-15', $branch);
+        }
+    }
+
+    private function seedDependencies(): void
+    {
+        $this->seed([
+            BranchOfficeSeeder::class,
+            RolePermissionSeeder::class,
+        ]);
+    }
+
+    private function workpaper(string $status, string $branchCode, string $period = '2026-06-15'): CkpnWorkpaper
+    {
+        $branch = BranchOffice::query()->where('branch_code', $branchCode)->firstOrFail();
+
+        return CkpnWorkpaper::query()->create([
+            'period' => $period,
+            'branch_office_id' => $branch->id,
+            'status' => $status,
+            'total_receivable_amount' => '1000.50',
+            'total_calculated_ckpn_amount' => '100.10',
+            'total_adjustment_delta' => '50.20',
+            'total_effective_ckpn_amount' => '150.30',
+            'total_ckpn_amount' => '150.30',
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $overrides
+     */
+    private function item(CkpnWorkpaper $workpaper, array $overrides = []): CkpnWorkpaperItem
+    {
+        $originType = $overrides['origin_type'] ?? InsuranceReceivable::ORIGIN_TYPE_WORKFLOW;
+        $receivableId = $overrides['insurance_receivable_id'] ?? (
+            $originType === InsuranceReceivable::ORIGIN_TYPE_LEGACY
+                ? InsuranceReceivable::factory()->legacy()->create()->id
+                : InsuranceReceivable::factory()->create()->id
+        );
+
+        return CkpnWorkpaperItem::query()->create([
+            'ckpn_workpaper_id' => $workpaper->id,
+            'insurance_receivable_id' => $receivableId,
+            'origin_type' => $originType,
+            'branch_code' => '001',
+            'branch_name' => 'Cabang 001',
+            'cif_no' => 'CIF-1',
+            'loan_account_number' => 'SNAP-LOAN',
+            'customer_name' => 'Customer One',
+            'insurance_company_name' => 'ASKRINDO',
+            'claim_status_code' => 'on_process',
+            'claim_status_name' => 'ON PROSES',
+            'claim_status_keterangan' => 'ON PROSES',
+            'receivable_formation_date' => '2026-02-01',
+            'receivable_amount' => '1000.50',
+            'remaining_receivable_amount' => '1000.50',
+            'age_days' => 143,
+            'age_bucket_name' => '1 - 6 bulan',
+            'insurance_company_weight' => '25.0000',
+            'age_weight' => '5.0000',
+            'claim_status_weight' => '10.0000',
+            'calculated_ckpn_rate' => '12.5000',
+            'calculated_ckpn_amount' => '100.10',
+            'adjusted_ckpn_rate' => '15.0000',
+            'adjusted_ckpn_amount' => '150.30',
+            'adjustment_applied_at' => now(),
+            'adjustment_reason' => 'Approved adjustment note',
+            'effective_ckpn_rate' => '15.0000',
+            'effective_ckpn_amount' => '150.30',
+            'calculation_rule_code' => 'test',
+            'calculation_explanation' => 'Snapshot',
+            'snapshot' => [
+                'source' => 'Insurance Receivable',
+                'date_of_death' => '2026-01-15',
+                'loan_alt_account_number' => 'SNAP-ALT',
+            ],
+            ...$overrides,
+        ]);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function headers(): array
+    {
+        return [
+            'No',
+            'Cabang',
+            'Jenis Piutang / Source',
+            'CIF',
+            'Nama Debitur',
+            'No Rekening Kredit',
+            'No Rekening Alternatif',
+            'Perusahaan Asuransi',
+            'Tanggal Meninggal',
+            'Tanggal Pembentukan Piutang',
+            'Status Klaim',
+            'Keterangan Status Klaim',
+            'Umur Piutang',
+            'Nominal Piutang',
+            'Sisa Piutang',
+            'Faktor Asuransi',
+            'Faktor Umur Piutang',
+            'Faktor Status Klaim Digunakan',
+            'Bobot CKPN',
+            'Calculated CKPN',
+            'Adjustment Delta',
+            'Effective CKPN',
+            'Catatan Adjustment',
+        ];
+    }
+
+    private function assertExportBlocked(User $user, string $message): void
+    {
+        try {
+            app(ExportCkpnNominativeAction::class)->handle('2026-06-15', $user);
+            $this->fail('Nominative export should be blocked.');
+        } catch (ValidationException $exception) {
+            $this->assertStringContainsString($message, collect($exception->errors())->flatten()->first());
+        }
+    }
+
+    /**
+     * @return list<list<list<mixed>>>
+     */
+    private function sheets(StreamedResponse $response): array
+    {
+        $path = tempnam(sys_get_temp_dir(), 'ckpn').'.xlsx';
+        ob_start();
+        $response->sendContent();
+        file_put_contents($path, ob_get_clean());
+        $reader = new Reader;
+        $reader->open($path);
+        $sheets = [];
+
+        foreach ($reader->getSheetIterator() as $sheet) {
+            $rows = [];
+
+            foreach ($sheet->getRowIterator() as $row) {
+                $rows[] = array_map(fn ($cell): mixed => $cell->getValue(), $row->getCells());
+            }
+
+            $sheets[] = $rows;
+        }
+
+        $reader->close();
+        unlink($path);
+
+        return $sheets;
+    }
+
+    private function userWithRole(string $role, string $branchCode): User
+    {
+        $branch = BranchOffice::query()->where('branch_code', $branchCode)->firstOrFail();
+        $user = User::factory()->create(['branch_office_id' => $branch->id]);
+        $user->assignRole($role);
+
+        return $user;
+    }
+}

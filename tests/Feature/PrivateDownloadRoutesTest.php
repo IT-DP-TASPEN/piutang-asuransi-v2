@@ -3,9 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\BranchOffice;
-use App\Models\CkpnWorkpaper;
 use App\Models\ClaimDocumentType;
-use App\Models\GeneratedExport;
 use App\Models\InsuranceReceivable;
 use App\Models\InsuranceReceivableDocument;
 use App\Models\User;
@@ -51,42 +49,15 @@ class PrivateDownloadRoutesTest extends TestCase
             ->assertForbidden();
     }
 
-    public function test_authorized_user_can_download_generated_export(): void
-    {
-        $this->seedDependencies();
-        Storage::fake(GeneratedExport::DISK);
-        $user = $this->userWithRole('accounting_maker', '000');
-        $export = $this->generatedExport();
-        Storage::disk(GeneratedExport::DISK)->put($export->file_path, 'export-content');
-
-        $this->actingAs($user)
-            ->get(route('generated-exports.download', $export))
-            ->assertOk()
-            ->assertDownload(basename($export->file_path));
-    }
-
-    public function test_unauthorized_user_cannot_download_generated_export(): void
-    {
-        $this->seedDependencies();
-        Storage::fake(GeneratedExport::DISK);
-        $otherBranchUser = $this->userWithRole('branch_maker', '002');
-        $export = $this->generatedExport('001');
-        Storage::disk(GeneratedExport::DISK)->put($export->file_path, 'export-content');
-
-        $this->actingAs($otherBranchUser)
-            ->get(route('generated-exports.download', $export))
-            ->assertForbidden();
-    }
-
     public function test_missing_private_file_returns_not_found(): void
     {
         $this->seedDependencies();
-        Storage::fake(GeneratedExport::DISK);
-        $user = $this->userWithRole('accounting_maker', '000');
-        $export = $this->generatedExport();
+        Storage::fake(InsuranceReceivableDocument::DISK);
+        $maker = $this->userWithRole('branch_maker', '001');
+        $document = $this->documentFor($this->receivableFor($maker), $maker);
 
-        $this->actingAs($user)
-            ->get(route('generated-exports.download', $export))
+        $this->actingAs($maker)
+            ->get(route('insurance-receivable-documents.download', $document))
             ->assertNotFound();
     }
 
@@ -121,22 +92,6 @@ class PrivateDownloadRoutesTest extends TestCase
             'mime_type' => 'application/pdf',
             'uploaded_by' => $user->id,
             'uploaded_at' => now(),
-        ]);
-    }
-
-    private function generatedExport(string $branchCode = '001'): GeneratedExport
-    {
-        $branch = BranchOffice::query()->where('branch_code', $branchCode)->firstOrFail();
-        $workpaper = CkpnWorkpaper::query()->create([
-            'period' => '2026-05-01',
-            'branch_office_id' => $branch->id,
-            'status' => CkpnWorkpaper::STATUS_APPROVED,
-        ]);
-
-        return $workpaper->generatedExports()->create([
-            'export_type' => GeneratedExport::TYPE_CKPN_WORKPAPER_SAKEP_XLSX,
-            'file_path' => "generated-exports/ckpn-workpapers/workpaper-{$branchCode}.xlsx",
-            'status' => GeneratedExport::STATUS_GENERATED,
         ]);
     }
 

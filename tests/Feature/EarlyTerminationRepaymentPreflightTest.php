@@ -665,25 +665,6 @@ class EarlyTerminationRepaymentPreflightTest extends TestCase
             ->assertDontSee('resolved_manually');
     }
 
-    public function test_ckpn_rows_allow_null_receivable_and_top_up_row_is_reused(): void
-    {
-        GlToGlTransaction::query()->create([
-            'purpose' => GlToGlTransaction::PURPOSE_CKPN_JOURNAL,
-            'reference_number' => 'CKPN-1',
-            'receipt_number' => 'CKPN-R-1',
-        ]);
-        GlToGlTransaction::query()->create([
-            'purpose' => GlToGlTransaction::PURPOSE_CKPN_JOURNAL,
-            'reference_number' => 'CKPN-2',
-            'receipt_number' => 'CKPN-R-2',
-        ]);
-
-        $this->assertSame(2, GlToGlTransaction::query()
-            ->where('purpose', GlToGlTransaction::PURPOSE_CKPN_JOURNAL)
-            ->whereNull('insurance_receivable_id')
-            ->count());
-    }
-
     /**
      * @param  array<string, mixed>  $attributes
      */

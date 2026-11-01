@@ -5,9 +5,7 @@ namespace App\Filament\Resources\CkpnWorkpapers\Schemas;
 use App\Models\ApprovalRequest;
 use App\Models\ApprovalStep;
 use App\Models\CkpnAdjustment;
-use App\Models\CkpnJournal;
 use App\Models\CkpnWorkpaper;
-use App\Models\GeneratedExport;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Tabs;
 use Filament\Schemas\Schema;
@@ -92,17 +90,6 @@ class CkpnWorkpaperInfolist
                                     ->state(fn (CkpnWorkpaper $record): ?string => self::approvalSummary($record))
                                     ->columnSpanFull(),
                             ]),
-                        Tabs\Tab::make('Output status')
-                            ->schema([
-                                TextEntry::make('latest_journal_summary')
-                                    ->label('Latest journal')
-                                    ->state(fn (CkpnWorkpaper $record): string => self::journalSummary($record))
-                                    ->columnSpanFull(),
-                                TextEntry::make('latest_export_summary')
-                                    ->label('Latest SAKEP export')
-                                    ->state(fn (CkpnWorkpaper $record): string => self::exportSummary($record))
-                                    ->columnSpanFull(),
-                            ]),
                     ]),
             ]);
     }
@@ -181,46 +168,6 @@ class CkpnWorkpaperInfolist
             $pendingStep ? "Pending step: {$pendingStep->role_name}" : null,
             $approval->submitter ? "Submitted by: {$approval->submitter->name}" : null,
             $approval->submitted_at ? "Submitted at: {$approval->submitted_at->toDateTimeString()}" : null,
-        ])->filter()->join("\n");
-    }
-
-    private static function journalSummary(CkpnWorkpaper $record): string
-    {
-        $journal = $record->journals()
-            ->with('approver')
-            ->latest('id')
-            ->first();
-
-        if (! $journal instanceof CkpnJournal) {
-            return 'No CKPN journal created.';
-        }
-
-        return collect([
-            "Journal #{$journal->id}",
-            "Status: {$journal->status}",
-            "Amount: {$journal->total_amount}",
-            $journal->approver ? "Approved by: {$journal->approver->name}" : null,
-            $journal->approved_at ? "Approved at: {$journal->approved_at->toDateTimeString()}" : null,
-        ])->filter()->join("\n");
-    }
-
-    private static function exportSummary(CkpnWorkpaper $record): string
-    {
-        $export = $record->generatedExports()
-            ->where('export_type', GeneratedExport::TYPE_CKPN_WORKPAPER_SAKEP_XLSX)
-            ->latest('id')
-            ->first();
-
-        if (! $export instanceof GeneratedExport) {
-            return 'No SAKEP export generated.';
-        }
-
-        return collect([
-            "Export #{$export->id}",
-            "Type: {$export->export_type}",
-            "Status: {$export->status}",
-            $export->file_path ? 'File: '.basename($export->file_path) : null,
-            $export->generated_at ? "Generated at: {$export->generated_at->toDateTimeString()}" : null,
         ])->filter()->join("\n");
     }
 }

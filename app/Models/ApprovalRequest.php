@@ -41,8 +41,6 @@ class ApprovalRequest extends Model
 
     public const WORKFLOW_MONTHLY_CKPN_WORKPAPER = 'monthly_ckpn_workpaper';
 
-    public const WORKFLOW_CKPN_JOURNAL_APPROVAL = 'ckpn_journal_approval';
-
     public const WORKFLOW_CKPN_ADJUSTMENT = 'ckpn_adjustment';
 
     public const WORKFLOW_RECEIVABLE_PAYMENT = 'receivable_payment';

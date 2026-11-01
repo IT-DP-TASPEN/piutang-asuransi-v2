@@ -2,17 +2,13 @@
 
 namespace Tests\Feature;
 
-use App\Actions\CkpnJournal\CreateCkpnJournalFromWorkpaperAction;
 use App\Actions\CkpnWorkpaper\SubmitCkpnWorkpaperAction;
 use App\Filament\Resources\CkpnWorkpapers\CkpnWorkpaperResource;
 use App\Filament\Resources\CkpnWorkpapers\Pages\ListCkpnWorkpapers;
 use App\Filament\Resources\CkpnWorkpapers\Pages\ViewCkpnWorkpaper;
 use App\Filament\Resources\CkpnWorkpapers\RelationManagers\ItemsRelationManager;
 use App\Jobs\GenerateCkpnWorkpaperJob;
-use App\Models\ApprovalRequest;
 use App\Models\BranchOffice;
-use App\Models\CkpnAdjustment;
-use App\Models\CkpnJournal;
 use App\Models\CkpnWorkpaper;
 use App\Models\CkpnWorkpaperItem;
 use App\Models\InsuranceReceivable;
@@ -22,7 +18,6 @@ use Database\Seeders\RolePermissionSeeder;
 use Filament\Forms\Components\DatePicker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
-use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 use Tests\TestCase;
 
@@ -147,7 +142,7 @@ class CkpnWorkpaperFilamentUxTest extends TestCase
         $this->assertSame(CkpnWorkpaper::STATUS_DRAFT, $draft->refresh()->status);
     }
 
-    public function test_list_page_bulk_approve_and_create_journal_actions_visibility_uses_single_permissions(): void
+    public function test_list_page_bulk_approve_and_nominative_download_visibility_uses_single_permissions(): void
     {
         $this->seedDependencies();
         $accountingMaker = $this->userWithRole('accounting_maker', '000');
@@ -157,17 +152,17 @@ class CkpnWorkpaperFilamentUxTest extends TestCase
         Livewire::actingAs($approver)
             ->test(ListCkpnWorkpapers::class)
             ->assertTableBulkActionVisible('approveSelectedWorkpapers')
-            ->assertTableBulkActionHidden('createJournalsForSelectedWorkpapers');
+            ->assertActionHidden('downloadNominative');
 
         Livewire::actingAs($accountingMaker)
             ->test(ListCkpnWorkpapers::class)
             ->assertTableBulkActionHidden('approveSelectedWorkpapers')
-            ->assertTableBulkActionVisible('createJournalsForSelectedWorkpapers');
+            ->assertActionVisible('downloadNominative');
 
         Livewire::actingAs($businessMaker)
             ->test(ListCkpnWorkpapers::class)
             ->assertTableBulkActionHidden('approveSelectedWorkpapers')
-            ->assertTableBulkActionHidden('createJournalsForSelectedWorkpapers');
+            ->assertActionHidden('downloadNominative');
     }
 
     public function test_list_page_bulk_approve_action_approves_selected_workpapers(): void
@@ -191,7 +186,6 @@ class CkpnWorkpaperFilamentUxTest extends TestCase
 
         $this->assertSame(CkpnWorkpaper::STATUS_APPROVED, $first->refresh()->status);
         $this->assertSame(CkpnWorkpaper::STATUS_APPROVED, $second->refresh()->status);
-        $this->assertSame(0, CkpnJournal::query()->count());
     }
 
     public function test_list_page_bulk_approve_action_notifies_validation_failure_without_partial_approval(): void
@@ -212,39 +206,6 @@ class CkpnWorkpaperFilamentUxTest extends TestCase
 
         $this->assertSame(CkpnWorkpaper::STATUS_SUBMITTED, $submitted->refresh()->status);
         $this->assertSame(CkpnWorkpaper::STATUS_GENERATED, $generated->refresh()->status);
-    }
-
-    public function test_list_page_bulk_create_journals_action_creates_selected_drafts(): void
-    {
-        $this->seedDependencies();
-        $maker = $this->userWithRole('accounting_maker', '000');
-        $first = $this->workpaper(CkpnWorkpaper::STATUS_APPROVED, '2027-03-31', '001');
-        $second = $this->workpaper(CkpnWorkpaper::STATUS_APPROVED, '2027-03-31', '002');
-
-        Livewire::actingAs($maker)
-            ->test(ListCkpnWorkpapers::class)
-            ->callTableBulkAction('createJournalsForSelectedWorkpapers', [$first, $second])
-            ->assertNotified('2 CKPN Journals have been created.');
-
-        $this->assertSame(2, CkpnJournal::query()->where('status', CkpnJournal::STATUS_DRAFT)->count());
-        $this->assertSame(0, ApprovalRequest::query()
-            ->where('workflow_code', ApprovalRequest::WORKFLOW_CKPN_JOURNAL_APPROVAL)
-            ->count());
-    }
-
-    public function test_list_page_bulk_create_journals_action_notifies_validation_failure_without_partial_create(): void
-    {
-        $this->seedDependencies();
-        $maker = $this->userWithRole('accounting_maker', '000');
-        $approved = $this->workpaper(CkpnWorkpaper::STATUS_APPROVED, '2027-04-30', '001');
-        $submitted = $this->workpaper(CkpnWorkpaper::STATUS_SUBMITTED, '2027-04-30', '002');
-
-        Livewire::actingAs($maker)
-            ->test(ListCkpnWorkpapers::class)
-            ->callTableBulkAction('createJournalsForSelectedWorkpapers', [$approved, $submitted])
-            ->assertNotified('1 selected CKPN Workpapers are not eligible for CKPN Journal creation.');
-
-        $this->assertSame(0, CkpnJournal::query()->count());
     }
 
     public function test_list_page_bulk_create_action_queues_all_active_branch_workpapers(): void
@@ -317,7 +278,6 @@ class CkpnWorkpaperFilamentUxTest extends TestCase
         $draft = $this->workpaper(CkpnWorkpaper::STATUS_DRAFT);
         $submitted = $this->workpaper(CkpnWorkpaper::STATUS_SUBMITTED);
         $approved = $this->workpaper(CkpnWorkpaper::STATUS_APPROVED);
-        $locked = $this->workpaper(CkpnWorkpaper::STATUS_LOCKED);
 
         Livewire::actingAs($superAdmin)
             ->test(ListCkpnWorkpapers::class)
@@ -326,8 +286,7 @@ class CkpnWorkpaperFilamentUxTest extends TestCase
             ->assertTableActionVisible('view', $draft)
             ->assertTableActionVisible('delete', $draft)
             ->assertTableActionHidden('delete', $submitted)
-            ->assertTableActionHidden('delete', $approved)
-            ->assertTableActionHidden('delete', $locked);
+            ->assertTableActionHidden('delete', $approved);
     }
 
     public function test_view_page_exposes_workpaper_actions_by_status_and_permission(): void
@@ -373,87 +332,6 @@ class CkpnWorkpaperFilamentUxTest extends TestCase
             ->assertActionVisible('approve')
             ->assertActionVisible('reject')
             ->assertActionVisible('returnRequest');
-    }
-
-    public function test_view_page_exposes_output_actions_for_approved_workpaper(): void
-    {
-        $this->seedDependencies();
-        $accountingMaker = $this->userWithRole('accounting_maker', '000');
-        $businessMaker = $this->userWithRole('business_maker', '000');
-        $workpaper = $this->workpaper(CkpnWorkpaper::STATUS_APPROVED);
-
-        Livewire::actingAs($accountingMaker)
-            ->test(ViewCkpnWorkpaper::class, ['record' => $workpaper->id])
-            ->assertSee('Output')
-            ->assertActionVisible('createJournal')
-            ->assertActionVisible('generateSakepExport');
-
-        Livewire::actingAs($businessMaker)
-            ->test(ViewCkpnWorkpaper::class, ['record' => $workpaper->id])
-            ->assertActionHidden('generateSakepExport')
-            ->assertActionHidden('createJournal');
-
-        $this->journal($workpaper, CkpnJournal::STATUS_DRAFT);
-
-        Livewire::actingAs($accountingMaker)
-            ->test(ViewCkpnWorkpaper::class, ['record' => $workpaper->id])
-            ->assertActionHidden('createJournal');
-    }
-
-    public function test_create_journal_action_notifies_when_pending_adjustments_block_creation(): void
-    {
-        $this->seedDependencies();
-        $maker = $this->userWithRole('accounting_maker', '000');
-        $accountingMaker = $this->userWithRole('accounting_maker', '000');
-        $workpaper = $this->workpaper(CkpnWorkpaper::STATUS_APPROVED);
-        $item = $this->workpaperItem($workpaper);
-        $adjustment = CkpnAdjustment::query()->create([
-            'ckpn_workpaper_id' => $workpaper->id,
-            'ckpn_workpaper_item_id' => $item->id,
-            'adjustment_type' => CkpnAdjustment::TYPE_OVERRIDE_FINAL_CKPN_AMOUNT,
-            'calculated_ckpn_rate' => '10.0000',
-            'calculated_ckpn_amount' => '100.00',
-            'requested_adjusted_ckpn_amount' => '200.00',
-            'reason' => 'Pending blocker',
-            'status' => CkpnAdjustment::STATUS_DRAFT,
-            'requested_by' => $maker->id,
-        ]);
-
-        Livewire::actingAs($accountingMaker)
-            ->test(ViewCkpnWorkpaper::class, ['record' => $workpaper->id])
-            ->assertActionVisible('createJournal')
-            ->callAction('createJournal', [
-                'journal_date' => '2026-06-30',
-            ])
-            ->assertNotified("Cannot create CKPN Journal because 1 CKPN Adjustments are still pending: #{$adjustment->id} (draft).");
-
-        $this->assertSame(0, CkpnJournal::query()->count());
-    }
-
-    public function test_view_page_exposes_retry_gl_to_gl_for_failed_related_journal(): void
-    {
-        $this->seedDependencies();
-        $approver = $this->userWithRole('accounting_approver', '000');
-        $workpaper = $this->workpaper(CkpnWorkpaper::STATUS_APPROVED);
-        $this->journal($workpaper, CkpnJournal::STATUS_GL_TO_GL_FAILED);
-
-        Livewire::actingAs($approver)
-            ->test(ViewCkpnWorkpaper::class, ['record' => $workpaper->id])
-            ->assertSee('System')
-            ->assertActionVisible('retryGlToGl');
-    }
-
-    public function test_duplicate_ckpn_journal_creation_is_blocked(): void
-    {
-        $this->seedDependencies();
-        $maker = $this->userWithRole('accounting_maker', '000');
-        $workpaper = $this->workpaper(CkpnWorkpaper::STATUS_APPROVED);
-
-        app(CreateCkpnJournalFromWorkpaperAction::class)->handle($workpaper, $maker);
-
-        $this->expectException(ValidationException::class);
-
-        app(CreateCkpnJournalFromWorkpaperAction::class)->handle($workpaper->refresh(), $maker);
     }
 
     private function seedDependencies(): void
@@ -521,17 +399,6 @@ class CkpnWorkpaperFilamentUxTest extends TestCase
             'effective_ckpn_rate' => '10.0000',
             'effective_ckpn_amount' => '100.00',
             'calculation_rule_code' => 'test',
-        ]);
-    }
-
-    private function journal(CkpnWorkpaper $workpaper, string $status): CkpnJournal
-    {
-        return CkpnJournal::create([
-            'ckpn_workpaper_id' => $workpaper->id,
-            'branch_office_id' => $workpaper->branch_office_id,
-            'journal_date' => '2026-06-30',
-            'total_amount' => '100.00',
-            'status' => $status,
         ]);
     }
 }

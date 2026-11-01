@@ -3,14 +3,18 @@
 namespace App\Filament\Resources\CkpnWorkpapers\Pages;
 
 use App\Actions\Ckpn\CreateAllBranchCkpnWorkpapersAction;
+use App\Actions\Ckpn\ExportCkpnNominativeAction;
 use App\Filament\Resources\CkpnWorkpapers\CkpnWorkpaperResource;
 use App\Models\CkpnWorkpaper;
 use App\Models\User;
 use Filament\Actions\Action;
 use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\Select;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ListRecords;
+use Filament\Support\Icons\Heroicon;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ListCkpnWorkpapers extends ListRecords
 {
@@ -19,6 +23,7 @@ class ListCkpnWorkpapers extends ListRecords
     protected function getHeaderActions(): array
     {
         return [
+            $this->downloadNominativeAction(),
             $this->createAllBranchWorkpapersAction(),
         ];
     }
@@ -55,6 +60,43 @@ class ListCkpnWorkpapers extends ListRecords
                     ->success()
                     ->title("{$workpapers->count()} CKPN Workpapers have been queued for generation.")
                     ->send();
+            });
+    }
+
+    private function downloadNominativeAction(): Action
+    {
+        return Action::make('downloadNominative')
+            ->label('Download Nominatif CKPN')
+            ->icon(Heroicon::OutlinedArrowDownTray)
+            ->color('gray')
+            ->modalDescription('One XLSX for every branch at the selected cutoff date, for the manual CKPN journal in core.')
+            ->form([
+                Select::make('period')
+                    ->label('Tanggal Cutoff')
+                    ->options(fn (): array => ExportCkpnNominativeAction::periodOptions())
+                    ->required(),
+            ])
+            ->modalSubmitActionLabel('Download')
+            ->visible(fn (): bool => ($user = auth()->user()) instanceof User && ExportCkpnNominativeAction::canExport($user))
+            ->action(function (array $data): ?StreamedResponse {
+                $user = auth()->user();
+
+                if (! $user instanceof User) {
+                    abort(403);
+                }
+
+                try {
+                    return app(ExportCkpnNominativeAction::class)->handle($data['period'], $user);
+                } catch (ValidationException $exception) {
+                    Notification::make()
+                        ->danger()
+                        ->title($this->validationMessage($exception))
+                        ->send();
+
+                    $this->halt(true);
+                }
+
+                return null;
             });
     }
 
