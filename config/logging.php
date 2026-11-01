@@ -52,6 +52,13 @@ return [
 
     'channels' => [
 
+        'legacy_import' => [
+            'driver' => 'single',
+            'path' => storage_path('logs/legacy-import.log'),
+            'level' => 'info',
+            'replace_placeholders' => true,
+        ],
+
         'stack' => [
             'driver' => 'stack',
             'channels' => explode(',', (string) env('LOG_STACK', 'single')),

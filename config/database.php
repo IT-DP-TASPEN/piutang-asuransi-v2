@@ -64,6 +64,37 @@ return [
             ]) : [],
         ],
 
+        // Read-only data warehouse; the pre-go-live import completes legacy loans from it.
+        'dwh' => [
+            'driver' => env('DWH_DB_CONNECTION', 'mysql'),
+            'host' => env('DWH_DB_HOST', '127.0.0.1'),
+            'port' => env('DWH_DB_PORT', '3306'),
+            'database' => env('DWH_DB_DATABASE', 'dwh'),
+            'username' => env('DWH_DB_USERNAME', ''),
+            'password' => env('DWH_DB_PASSWORD', ''),
+            'charset' => 'utf8mb4',
+            'collation' => 'utf8mb4_unicode_ci',
+            'prefix' => '',
+            'strict' => true,
+            'engine' => null,
+        ],
+
+        // Read-only legacy core (MSO). The backup schema is used because it allows executing the
+        // HitungKredit*/GetKredit* functions the import needs.
+        'mso' => [
+            'driver' => env('MSO_DB_CONNECTION', 'mysql'),
+            'host' => env('MSO_DB_HOST', '127.0.0.1'),
+            'port' => env('MSO_DB_PORT', '3307'),
+            'database' => env('MSO_DB_DATABASE', 'mbsbackup'),
+            'username' => env('MSO_DB_USERNAME', ''),
+            'password' => env('MSO_DB_PASSWORD', ''),
+            'charset' => 'utf8mb4',
+            'collation' => 'utf8mb4_unicode_ci',
+            'prefix' => '',
+            'strict' => false,
+            'engine' => null,
+        ],
+
         'mariadb' => [
             'driver' => 'mariadb',
             'url' => env('DB_URL'),
