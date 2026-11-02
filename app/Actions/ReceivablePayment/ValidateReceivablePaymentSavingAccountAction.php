@@ -29,7 +29,7 @@ class ValidateReceivablePaymentSavingAccountAction
      */
     public function handle(InsuranceReceivable $receivable, string $amount, ?User $user = null, ?Model $related = null): array
     {
-        $account = trim((string) $receivable->saving_account_for_loan_repayment);
+        $account = $receivable->debtorSavingAccount();
 
         if ($account === '') {
             throw ValidationException::withMessages([

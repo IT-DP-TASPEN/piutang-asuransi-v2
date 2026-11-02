@@ -133,6 +133,27 @@ class ReceivablePaymentTest extends TestCase
         Http::assertSentCount(1);
     }
 
+    public function test_debtor_saving_uses_original_agf_account_not_branch_oper(): void
+    {
+        Http::fake([
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => Http::response($this->balanceResponse('7500.00')),
+        ]);
+        $maker = $this->userWithRole('accounting_maker', '000');
+        $receivable = $this->receivable([
+            'saving_account_for_loan_repayment' => '000000OPER',
+            'original_saving_account_for_loan_repayment' => '1000010000000691',
+        ]);
+
+        $request = app(SubmitReceivablePaymentRequestAction::class)->handle($receivable, [
+            'amount' => '2500.00',
+            'payment_source' => ReceivablePaymentRequest::PAYMENT_SOURCE_DEBTOR_SAVING,
+        ], $maker);
+
+        $this->assertSame('1000010000000691', $request->saving_account_number);
+        Http::assertSent(fn ($sent) => str_contains($sent->body(), '1000010000000691'));
+        Http::assertNotSent(fn ($sent) => str_contains($sent->body(), 'OPER'));
+    }
+
     public function test_current_account_approval_executes_rpg01_and_records_payment_only_after_gl_success(): void
     {
         Http::fake([

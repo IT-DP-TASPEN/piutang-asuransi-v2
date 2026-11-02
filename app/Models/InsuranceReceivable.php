@@ -259,6 +259,14 @@ class InsuranceReceivable extends Model
     }
 
     /**
+     * Debtor's own (AGF) saving account: after the OPER RPA the live repayment account is branch OPER.
+     */
+    public function debtorSavingAccount(): string
+    {
+        return trim((string) ($this->original_saving_account_for_loan_repayment ?: $this->saving_account_for_loan_repayment));
+    }
+
+    /**
      * The OPER RPA remembers the pre-OPER account for this loan, so the loan number is fixed once it ran.
      */
     public function hasOperRpaRun(): bool

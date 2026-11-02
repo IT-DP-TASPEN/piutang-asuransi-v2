@@ -126,7 +126,7 @@ class ExecuteReceivablePaymentRequestAction
     {
         // The approver approved the account captured at submission; never debit a different one.
         $submitted = trim((string) $request->saving_account_number);
-        $current = trim((string) $request->insuranceReceivable->saving_account_for_loan_repayment);
+        $current = $request->insuranceReceivable->debtorSavingAccount();
 
         if ($submitted !== $current) {
             return $this->markValidationFailed($request, "Debtor saving account changed since submission ({$submitted} to {$current}). Reject this request and submit a new one.");

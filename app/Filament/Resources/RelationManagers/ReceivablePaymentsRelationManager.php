@@ -171,7 +171,7 @@ class ReceivablePaymentsRelationManager extends RelationManager
             return;
         }
 
-        $account = trim((string) $owner->saving_account_for_loan_repayment);
+        $account = $owner->debtorSavingAccount();
 
         if ($account === '') {
             $set('preview_error', 'Saving account is empty.');

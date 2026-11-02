@@ -52,7 +52,7 @@ class SubmitReceivablePaymentRequestAction
                 'amount' => $amount,
                 'payment_source' => $paymentSource,
                 'saving_account_number' => $paymentSource === ReceivablePaymentRequest::PAYMENT_SOURCE_DEBTOR_SAVING
-                    ? trim((string) $locked->saving_account_for_loan_repayment)
+                    ? $locked->debtorSavingAccount()
                     : null,
                 'saving_account_snapshot' => $snapshot,
                 'status' => ReceivablePaymentRequest::STATUS_SUBMITTED,
