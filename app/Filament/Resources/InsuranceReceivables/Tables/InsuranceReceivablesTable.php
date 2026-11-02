@@ -84,7 +84,8 @@ class InsuranceReceivablesTable
                     ->options(InsuranceReceivable::originTypeOptions()),
                 SelectFilter::make('workflow_status')
                     ->label('Workflow status')
-                    ->options(InsuranceReceivable::workflowStatusOptions()),
+                    ->options(InsuranceReceivable::workflowStatusOptions())
+                    ->multiple(),
                 SelectFilter::make('system_status')
                     ->label('System status')
                     ->options(InsuranceReceivable::systemStatusOptions()),
