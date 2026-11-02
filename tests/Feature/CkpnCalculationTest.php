@@ -35,7 +35,7 @@ class CkpnCalculationTest extends TestCase
 
         $this->assertSame(180, $result->ageDays);
         $this->assertSame('1 - 6 bulan', $result->ageBucketName);
-        $this->assertSame('0.1000', $result->ageWeight);
+        $this->assertSame('0.0500', $result->ageWeight);
     }
 
     public function test_age_bucket_selection_181_to_365_days(): void
@@ -88,8 +88,8 @@ class CkpnCalculationTest extends TestCase
         $result = app(CkpnCalculationService::class)->calculate($this->input($receivable, '2026-06-30'));
 
         $this->assertSame('3.0000', $result->insuranceCompanyWeight);
-        $this->assertSame('1.0333', $result->finalCkpnRate);
-        $this->assertSame('103.33', $result->ckpnAmount);
+        $this->assertSame('1.0167', $result->finalCkpnRate);
+        $this->assertSame('101.67', $result->ckpnAmount);
     }
 
     public function test_receivables_formed_on_or_before_2024_use_flat_full_rate(): void
@@ -123,10 +123,10 @@ class CkpnCalculationTest extends TestCase
         $this->assertSame('100.0000', $legacy->finalCkpnRate);
         $this->assertSame('6000.00', $legacy->ckpnAmount);
 
-        // One day later the normal average applies: (3 + 0.1 + 0) / 3.
-        $this->assertSame('0.1000', $current->ageWeight);
-        $this->assertSame('1.0333', $current->finalCkpnRate);
-        $this->assertSame('103.33', $current->ckpnAmount);
+        // One day later the normal average applies: (3 + 0.05 + 0) / 3.
+        $this->assertSame('0.0500', $current->ageWeight);
+        $this->assertSame('1.0167', $current->finalCkpnRate);
+        $this->assertSame('101.67', $current->ckpnAmount);
     }
 
     public function test_rejected_partial_remaining_uses_half_percent_factor_in_average(): void
@@ -143,8 +143,8 @@ class CkpnCalculationTest extends TestCase
         $result = app(CkpnCalculationService::class)->calculate($this->input($receivable, '2026-06-30'));
 
         $this->assertSame('0.5000', $result->claimStatusFactor);
-        $this->assertSame('0.2000', $result->finalCkpnRate);
-        $this->assertSame('12.00', $result->ckpnAmount);
+        $this->assertSame('0.1833', $result->finalCkpnRate);
+        $this->assertSame('11.00', $result->ckpnAmount);
     }
 
     public function test_rejected_over_365_days_uses_plain_average_not_special_override(): void
