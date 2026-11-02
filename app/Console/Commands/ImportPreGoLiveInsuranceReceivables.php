@@ -421,15 +421,18 @@ class ImportPreGoLiveInsuranceReceivables extends Command
         return (int) $id;
     }
 
+    /**
+     * Indonesian format: dots group thousands, a comma starts at most two decimals ("51.851.851,85").
+     */
     private function nominal(int $line, string $field, string $value): string
     {
         $value = str_replace('.', '', trim($value));
 
-        if ($value === '' || ! preg_match('/^-?\d+$/', $value)) {
+        if ($value === '' || ! preg_match('/^-?\d+(,\d{1,2})?$/', $value)) {
             throw new RuntimeException("Line {$line}: {$field} must be a nominal number.");
         }
 
-        return $value;
+        return str_replace(',', '.', $value);
     }
 
     private function optionalNominal(int $line, string $field, string $value): ?string

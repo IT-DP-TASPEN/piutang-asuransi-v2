@@ -93,7 +93,7 @@ class LegacyOriginImportCommandTest extends TestCase
             "\xEF\xBB\xBFcif; customer_name ;loan_account_number;loan_alt_account_number; loan_outstanding ;insurance_company;date_of_death;receivable_formation_date; original_receivable_amount ; remaining_receivable_amount ;claim_status; branch_office ",
             ' OLD-CIF ; Customer One ;01.301.00455;01.301.00455; 35.018.958 ; TASPEN LIFE ;2023-03-31;2023-04-01; 35.018.958 ; 0 ; ON PROSES ;001',
             ' OLD-CIF ; Customer Two ;3000010000000062;3000010000000062; 16.826.662 ; TASPEN LIFE ;2023-05-31;; 16.826.662 ; ; ON PROSES ;001',
-            ' OLD-CIF ; Customer Three ;01.301.00460;01.301.00460; 10.000.000 ; TASPEN LIFE ;2025-01-31;; 10.000.000 ; ; ON PROSES ;001',
+            ' OLD-CIF ; Customer Three ;01.301.00460;01.301.00460; 10.000.000,85 ; TASPEN LIFE ;2025-01-31;; 10.000.000,85 ; ; ON PROSES ;001',
         ]);
 
         $this->artisan('insurance-receivables:import-legacy', ['path' => $path])
@@ -149,6 +149,10 @@ class LegacyOriginImportCommandTest extends TestCase
         // MSO number of a migrated loan: identified in MSO, data from DWH.
         $this->assertSame('3000010000000063', $third->loan_account_number);
         $this->assertSame('CIF0003', $third->cif_no);
+        // Comma decimals keep their cents; dots are thousand separators.
+        $this->assertSame('10000000.85', $third->loan_outstanding);
+        $this->assertSame('10000000.85', $third->receivable_amount);
+        $this->assertSame('10000000.85', $third->remaining_receivable_amount);
         $this->assertSame('16826662.00', $second->receivable_amount);
         $this->assertSame('16826662.00', $second->remaining_receivable_amount);
         $this->assertSame('2023-05-31', $second->receivable_formation_date?->toDateString());
