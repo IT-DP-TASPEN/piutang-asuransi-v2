@@ -5,11 +5,13 @@ namespace Tests\Feature;
 use App\Actions\InsuranceReceivable\PerformLoanInquiryAction;
 use App\Actions\InsuranceReceivable\ResolveEarlyTerminationManuallyAction;
 use App\Actions\InsuranceReceivable\SubmitManualEarlyTerminationConfirmationAction;
+use App\Filament\Resources\GlToGlTransactions\Pages\ListGlToGlTransactions;
 use App\Filament\Resources\InsuranceReceivables\Pages\ViewInsuranceReceivable;
 use App\Models\ApiIntegrationLog;
 use App\Models\ApprovalRequest;
 use App\Models\ApprovalStep;
 use App\Models\BranchOffice;
+use App\Models\GlToGlTransaction;
 use App\Models\InsuranceReceivable;
 use App\Models\User;
 use Database\Seeders\BranchOfficeSeeder;
@@ -316,6 +318,37 @@ class EarlyTerminationManualResolutionTest extends TestCase
         Livewire::actingAs($this->userWithRole('branch_maker', '001'))
             ->test(ViewInsuranceReceivable::class, ['record' => $manualSubmitted->id])
             ->assertActionHidden('resolveEarlyTermination');
+    }
+
+    public function test_view_page_shows_core_journal_ids(): void
+    {
+        $receivable = $this->receivable(['saving_account_for_loan_repayment' => '001000OPER']);
+        $receivable->earlyTerminationTransactions()->create([
+            'trx_reference' => 'ET-REF-1',
+            'journal_id' => 'JRN-ET-1',
+            'status' => 'success',
+        ]);
+        $receivable->glToGlTransactions()->create([
+            'purpose' => GlToGlTransaction::PURPOSE_EARLY_TERMINATION_CONTRACT_TOP_UP,
+            'attempt_no' => 1,
+            'reference_number' => 'GL-REF-1',
+            'response_payload' => ['data' => ['journalId' => 77001]],
+            'status' => GlToGlTransaction::STATUS_SUCCESS,
+        ]);
+
+        $this->assertSame('77001', $receivable->glToGlTransactions()->first()->journal_id);
+
+        Livewire::actingAs($this->userWithRole('accounting_approver', '000'))
+            ->test(ViewInsuranceReceivable::class, ['record' => $receivable->id])
+            ->assertSee('JRN-ET-1')
+            ->assertSee('77001');
+
+        Livewire::actingAs($this->userWithRole('super_admin', '000'))
+            ->test(ListGlToGlTransactions::class)
+            ->searchTable('7700')
+            ->assertCanSeeTableRecords($receivable->glToGlTransactions()->get())
+            ->searchTable('99999')
+            ->assertCanNotSeeTableRecords($receivable->glToGlTransactions()->get());
     }
 
     /**

@@ -44,6 +44,7 @@ class ReceivablePaymentRequestsRelationManager extends RelationManager
                     ->formatStateUsing(fn (?string $state): string => ReceivablePaymentRequest::statusOptions()[$state] ?? (string) $state)
                     ->badge()
                     ->sortable(),
+                TextColumn::make('glToGlTransaction.journal_id')->label('Journal ID')->copyable()->placeholder('-'),
                 TextColumn::make('requester.name')->label('Requested by')->sortable(),
                 TextColumn::make('approver.name')->label('Approved by')->sortable(),
                 TextColumn::make('last_error_message')->label('Last error')->wrap(),

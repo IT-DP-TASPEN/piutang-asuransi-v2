@@ -7,6 +7,7 @@ use Filament\Actions\ViewAction;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 
 class GlToGlTransactionsTable
 {
@@ -18,6 +19,11 @@ class GlToGlTransactionsTable
                 TextColumn::make('attempt_no')->label('Attempt')->sortable(),
                 TextColumn::make('reference_number')->searchable()->sortable(),
                 TextColumn::make('receipt_number')->searchable()->sortable(),
+                TextColumn::make('journal_id')
+                    ->label('Journal ID')
+                    ->copyable()
+                    ->placeholder('-')
+                    ->searchable(query: fn (Builder $query, string $search): Builder => $query->where('response_payload->data->journalId', 'like', "%{$search}%")),
                 TextColumn::make('insuranceReceivable.loan_account_number')->label('Receivable loan account')->searchable(),
                 TextColumn::make('status')->badge()->sortable(),
                 TextColumn::make('resolution_status')->badge()->sortable(),

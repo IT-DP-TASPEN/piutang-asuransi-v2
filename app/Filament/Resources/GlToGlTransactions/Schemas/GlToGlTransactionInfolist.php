@@ -35,6 +35,11 @@ class GlToGlTransactionInfolist
                             ->label('Receipt number')
                             ->fontFamily(FontFamily::Mono)
                             ->copyable(),
+                        TextEntry::make('journal_id')
+                            ->label('Journal ID')
+                            ->fontFamily(FontFamily::Mono)
+                            ->copyable()
+                            ->placeholder('-'),
                         TextEntry::make('status')->badge(),
                         TextEntry::make('resolution_status')->label('Resolution status')->badge()->placeholder('-'),
                         TextEntry::make('resolution_outcome')->label('Resolution outcome')->badge()->placeholder('-'),

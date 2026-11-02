@@ -86,9 +86,8 @@ class ProcessPostDeathAutodebitRefundAction
         return InsuranceReceivableInstallmentRepaymentAttempt::query()
             ->whereHas('repayment', fn ($query) => $query->where('insurance_receivable_id', $receivable->id))
             ->get()
-            ->map(fn (InsuranceReceivableInstallmentRepaymentAttempt $attempt): ?string => $attempt->response_payload['data']['journalId'] ?? null)
+            ->map(fn (InsuranceReceivableInstallmentRepaymentAttempt $attempt): ?string => $attempt->journal_id)
             ->filter()
-            ->map(fn (mixed $journal): string => (string) $journal)
             ->values()
             ->all();
     }

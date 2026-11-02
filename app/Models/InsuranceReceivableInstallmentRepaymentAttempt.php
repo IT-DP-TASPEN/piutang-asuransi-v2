@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -52,6 +53,16 @@ class InsuranceReceivableInstallmentRepaymentAttempt extends Model
     public function executor(): BelongsTo
     {
         return $this->belongsTo(User::class, 'executed_by');
+    }
+
+    /**
+     * Core journal id from the stored transactional response (`data.journalId`).
+     *
+     * @return Attribute<?string, never>
+     */
+    protected function journalId(): Attribute
+    {
+        return Attribute::get(fn (): ?string => ($journal = data_get($this->response_payload, 'data.journalId')) === null ? null : (string) $journal);
     }
 
     protected function casts(): array

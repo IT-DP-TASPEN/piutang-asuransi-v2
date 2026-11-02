@@ -10,6 +10,7 @@ use App\Models\EarlyTerminationBalanceInquiry;
 use App\Models\GlToGlTransaction;
 use App\Models\InsuranceReceivable;
 use App\Models\InsuranceReceivableInstallmentRepayment;
+use App\Models\InsuranceReceivableInstallmentRepaymentAttempt;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Filament\Infolists\Components\TextEntry;
@@ -183,6 +184,14 @@ class InsuranceReceivableInfolist
                                         TextEntry::make('early_termination_executed_at')
                                             ->dateTime()
                                             ->placeholder('-'),
+                                        TextEntry::make('early_termination_journal_id')
+                                            ->label('Early termination journal ID')
+                                            ->state(fn (InsuranceReceivable $record): ?string => $record->earlyTerminationTransactions()
+                                                ->whereNotNull('journal_id')
+                                                ->latest('id')
+                                                ->value('journal_id'))
+                                            ->copyable()
+                                            ->placeholder('-'),
                                     ]),
                             ]),
                         Tabs\Tab::make('Pending approval')
@@ -272,6 +281,14 @@ class InsuranceReceivableInfolist
                                         TextEntry::make('installment_repayment_reference')
                                             ->label('Reference number')
                                             ->state(fn (InsuranceReceivable $record): ?string => self::installmentRepayment($record)?->reference_number)
+                                            ->copyable()
+                                            ->placeholder('-'),
+                                        TextEntry::make('installment_repayment_journal_id')
+                                            ->label('Journal ID')
+                                            ->state(fn (InsuranceReceivable $record): ?string => self::installmentRepayment($record)?->attempts()
+                                                ->where('status', InsuranceReceivableInstallmentRepaymentAttempt::STATUS_SUCCESS)
+                                                ->latest('attempt_no')
+                                                ->first()?->journal_id)
                                             ->copyable()
                                             ->placeholder('-'),
                                         TextEntry::make('installment_repayment_response')
@@ -381,6 +398,11 @@ class InsuranceReceivableInfolist
                                             ->state(fn (InsuranceReceivable $record): ?string => self::latestFlatSpreadTopUp($record)?->reference_number)
                                             ->copyable()
                                             ->placeholder('-'),
+                                        TextEntry::make('flat_spread_top_up_journal_id')
+                                            ->label('Journal ID')
+                                            ->state(fn (InsuranceReceivable $record): ?string => self::latestFlatSpreadTopUp($record)?->journal_id)
+                                            ->copyable()
+                                            ->placeholder('-'),
                                         TextEntry::make('flat_spread_top_up_description')
                                             ->label('Description')
                                             ->state(fn (InsuranceReceivable $record): ?string => self::latestFlatSpreadTopUp($record)?->response_description
@@ -416,6 +438,11 @@ class InsuranceReceivableInfolist
                                         TextEntry::make('contract_top_up_reference')
                                             ->label('Reference')
                                             ->state(fn (InsuranceReceivable $record): ?string => self::latestContractOrLegacyTopUp($record)?->reference_number)
+                                            ->copyable()
+                                            ->placeholder('-'),
+                                        TextEntry::make('contract_top_up_journal_id')
+                                            ->label('Journal ID')
+                                            ->state(fn (InsuranceReceivable $record): ?string => self::latestContractOrLegacyTopUp($record)?->journal_id)
                                             ->copyable()
                                             ->placeholder('-'),
                                         TextEntry::make('contract_top_up_description')
@@ -534,6 +561,7 @@ class InsuranceReceivableInfolist
             ->map(fn ($attempt): string => collect([
                 '#'.str_pad((string) $attempt->attempt_no, 3, '0', STR_PAD_LEFT),
                 $attempt->reference_number,
+                $attempt->journal_id ? "journal {$attempt->journal_id}" : null,
                 $attempt->status,
                 $attempt->response_code,
                 $attempt->response_description,
@@ -553,6 +581,7 @@ class InsuranceReceivableInfolist
             ->map(fn (GlToGlTransaction $attempt): string => collect([
                 '#'.str_pad((string) $attempt->attempt_no, 3, '0', STR_PAD_LEFT),
                 $attempt->reference_number,
+                $attempt->journal_id ? "journal {$attempt->journal_id}" : null,
                 $attempt->status,
                 $attempt->resolution_status,
                 $attempt->resolution_outcome,
