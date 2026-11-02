@@ -1,0 +1,494 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panduan Pengguna Azuranzee</title>
+<style>
+  :root {
+    --bg: #ffffff; --panel: #f7f7f8; --text: #1f2328; --muted: #5b616b; --line: #e3e5e8;
+    --accent: #b45309; --accent-soft: #fef3c7; --ok: #15803d; --warn: #b45309; --bad: #b91c1c; --info: #1d4ed8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #16181c; --panel: #1f2228; --text: #e6e8eb; --muted: #a2a8b1; --line: #33373e;
+      --accent: #f59e0b; --accent-soft: #3a2d10; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; --info: #93c5fd;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); max-width: 1320px; margin: 0 auto; }
+  nav.toc { position: sticky; top: 0; height: 100vh; overflow: auto; padding: 28px 20px; border-right: 1px solid var(--line); font-size: 14px; }
+  nav.toc a { color: var(--muted); text-decoration: none; display: block; padding: 3px 0; }
+  nav.toc a:hover { color: var(--accent); }
+  nav.toc .grp { margin-top: 14px; font-weight: 600; color: var(--text); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  main { padding: 40px 48px 96px; min-width: 0; }
+  h1 { font-size: 34px; line-height: 1.2; margin: 0 0 8px; }
+  h2 { font-size: 26px; margin: 64px 0 12px; padding-top: 16px; border-top: 1px solid var(--line); scroll-margin-top: 16px; }
+  h3 { font-size: 19px; margin: 32px 0 8px; scroll-margin-top: 16px; }
+  p, li { max-width: 78ch; }
+  a { color: var(--accent); }
+  code, kbd { font: 14px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
+  .lead { color: var(--muted); font-size: 18px; max-width: 70ch; }
+  .meta { color: var(--muted); font-size: 14px; }
+  .ui { font-weight: 600; white-space: nowrap; }
+  .role { display: inline-block; font-size: 12.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
+  .note, .warn, .tip { border-left: 4px solid var(--info); background: var(--panel); padding: 12px 16px; border-radius: 6px; margin: 16px 0; max-width: 82ch; }
+  .warn { border-color: var(--bad); }
+  .tip { border-color: var(--ok); }
+  .note b:first-child, .warn b:first-child, .tip b:first-child { display: block; margin-bottom: 2px; }
+  figure { margin: 18px 0 28px; }
+  figure img { display: block; width: 100%; max-width: 980px; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figcaption { color: var(--muted); font-size: 14px; margin-top: 6px; max-width: 980px; }
+  table { border-collapse: collapse; width: 100%; max-width: 980px; font-size: 15px; margin: 12px 0 20px; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  th { background: var(--panel); font-weight: 600; }
+  .table-wrap { overflow-x: auto; }
+  ol.steps { padding-left: 22px; }
+  ol.steps > li { margin: 6px 0; }
+  .flow { list-style: none; padding: 0; margin: 16px 0; max-width: 980px; counter-reset: f; }
+  .flow > li { position: relative; padding: 12px 16px 12px 56px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 10px; background: var(--bg); max-width: none; }
+  .flow > li::before { counter-increment: f; content: counter(f); position: absolute; left: 14px; top: 12px; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; display: grid; place-items: center; font-size: 14px; }
+  .flow .who { margin-bottom: 2px; }
+  .flow .sys { color: var(--muted); font-size: 14px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; max-width: 980px; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+  .card h4 { margin: 0 0 4px; font-size: 15px; }
+  .card p { margin: 0; color: var(--muted); font-size: 14px; }
+  .card a { text-decoration: none; }
+  @media (max-width: 900px) {
+    .layout { display: block; }
+    nav.toc { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 16px; }
+    main { padding: 24px 16px 64px; }
+    h1 { font-size: 28px; }
+    .ui, .role { white-space: normal; }
+    pre { overflow-x: auto; }
+  }
+  @media print {
+    nav.toc { display: none; }
+    .layout { display: block; }
+    main { padding: 0; }
+    body { font-size: 11.5pt; }
+    h2 { break-before: page; border-top: 0; margin-top: 0; }
+    figure, .flow > li, table, .note, .warn, .tip { break-inside: avoid; }
+    figure img { max-width: 100%; }
+    a { color: inherit; text-decoration: none; }
+  }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav class="toc" aria-label="Daftar isi">
+  <div class="grp">Mulai</div>
+  <a href="#ringkasan">Ringkasan alur</a>
+  <a href="#role">Role & tanggung jawab</a>
+  <a href="#dasar">Dasar penggunaan</a>
+  <div class="grp">Per role</div>
+  <a href="#branch-maker">1. Branch Maker</a>
+  <a href="#branch-approver">2. Branch Approver</a>
+  <a href="#insurance-approver">3. Insurance Approver</a>
+  <a href="#business-approver">4. Business Approver</a>
+  <a href="#it">5. IT User</a>
+  <a href="#accounting-maker">6. Accounting Maker</a>
+  <a href="#accounting-approver">7. Accounting Approver</a>
+  <a href="#business-maker">8. Business Maker</a>
+  <a href="#auditor">9. Auditor</a>
+  <a href="#super-admin">10. Super Admin</a>
+  <div class="grp">Lampiran</div>
+  <a href="#status">Arti status</a>
+  <a href="#masalah">Kalau ada masalah</a>
+  <a href="#update">Update panduan ini</a>
+</nav>
+
+<main>
+<h1>Panduan Pengguna Azuranzee</h1>
+<p class="lead">Aplikasi pengelolaan piutang klaim asuransi atas debitur meninggal dunia: dari pengajuan di cabang, approval berjenjang, pembentukan piutang &amp; pelunasan dipercepat (Early Termination), status klaim ke asuransi, pembayaran klaim, sampai CKPN bulanan.</p>
+<p class="meta">Screenshot diambil dari data demo (rekening contoh <code>3010010000000065</code> dan nomor-nomor sekitarnya). Tampilan di produksi sama, datanya berbeda. Untuk menyimpan sebagai PDF: buka file ini di browser → <kbd>Ctrl</kbd>+<kbd>P</kbd> → <span class="ui">Save as PDF</span>.</p>
+
+<!-- ============================================================ -->
+<h2 id="ringkasan">Ringkasan alur end-to-end</h2>
+<p>Satu piutang asuransi berjalan melalui tahapan berikut. Angka di kiri adalah urutan; badge oranye adalah role yang bertindak di tahap itu.</p>
+<ol class="flow">
+  <li><div class="who"><span class="role">Branch Maker</span></div>
+    Input piutang baru (nomor rekening pinjaman, tanggal meninggal, kondisi meninggal, perusahaan asuransi) dan upload dokumen klaim.
+    <div class="sys">Sistem: inquiry pinjaman ke core banking → otomatis diajukan ke approval → RPA mengajukan perubahan rekening angsuran ke rekening OPER cabang di Fincloud.</div></li>
+  <li><div class="who"><span class="role">Branch Approver</span> → <span class="role">Insurance Approver</span> → <span class="role">Business Approver</span></div>
+    Approval awal 3 tingkat. Masing-masing bisa <span class="ui">Approve</span>, <span class="ui">Return</span> (kembali ke Branch Maker, rantai mulai ulang dari awal), atau <span class="ui">Reject</span> (final).
+    <div class="sys">Sistem: setelah approval terakhir, RPA mengajukan perubahan kolektibilitas ke 5 (Manual) di Fincloud.</div></li>
+  <li><div class="who"><span class="role">IT User</span></div>
+    Approve perubahan RPA di Fincloud, lalu klik <span class="ui">Confirm Collectability &amp; OPER Change</span> di aplikasi.
+    <div class="sys">Sistem: inquiry ulang untuk memastikan kolek = 5 dan rekening angsuran = OPER cabang, lalu mengajukan ke Accounting.</div></li>
+  <li><div class="who"><span class="role">Accounting Approver</span></div>
+    Validasi akuntansi: <span class="ui">Approve</span> / <span class="ui">Return</span> / <span class="ui">Reject</span>.
+    <div class="sys">Sistem: posting angsuran, ambil Contract Outstanding dari TRS, proses refund autodebet pasca-meninggal, bentuk piutang (nilai = Contract Outstanding), lalu menjalankan Early Termination otomatis. Kalau gagal, Accounting Approver menangani lewat <span class="ui">Retry</span> / <span class="ui">Verify &amp; Resolve</span>.</div></li>
+  <li><div class="who"><span class="role">Business Maker</span></div>
+    Generate surat pengantar klaim ke asuransi (PDF). Saat asuransi memutuskan, ajukan <span class="ui">Update Claim Status</span> (ON PROSES → DISETUJUI / DITOLAK ASURANSI).</li>
+  <li><div class="who"><span class="role">Business Approver</span></div>
+    Approve perubahan status klaim.</li>
+  <li><div class="who"><span class="role">Accounting Maker</span> → <span class="role">Accounting Approver</span></div>
+    Saat dana klaim masuk: Maker membuat <span class="ui">Create Receivable Payment</span>, Approver menyetujui.
+    <div class="sys">Sistem: transaksi GL-to-GL di core, mencatat pembayaran, mengurangi sisa piutang.</div></li>
+  <li><div class="who"><span class="role">Accounting Maker</span> → <span class="role">Accounting Approver</span> (bulanan)</div>
+    Kertas kerja CKPN per cabang: generate, cek, ajukan penyesuaian bila perlu, submit, approve, lalu download Nominatif CKPN untuk jurnal manual di core.</li>
+</ol>
+
+<!-- ============================================================ -->
+<h2 id="role">Role &amp; tanggung jawab</h2>
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Role</th><th>Lingkup data</th><th>Tugas utama</th></tr></thead>
+  <tbody>
+    <tr><td><span class="role">Branch Maker</span></td><td>Cabang sendiri</td><td>Input piutang, upload/ganti dokumen klaim, perbaiki data yang di-return, retry inquiry, cancel draft.</td></tr>
+    <tr><td><span class="role">Branch Approver</span></td><td>Cabang sendiri</td><td>Approval tingkat 1 (setelah perubahan rekening OPER di Fincloud disetujui).</td></tr>
+    <tr><td><span class="role">Insurance Approver</span></td><td>Semua cabang</td><td>Approval tingkat 2.</td></tr>
+    <tr><td><span class="role">Business Approver</span></td><td>Semua cabang</td><td>Approval tingkat 3; approve perubahan status klaim.</td></tr>
+    <tr><td><span class="role">IT User</span></td><td>Semua cabang</td><td>Approve perubahan RPA di Fincloud, konfirmasi kolek 5 &amp; OPER; pantau API log.</td></tr>
+    <tr><td><span class="role">Accounting Maker</span></td><td>Semua cabang</td><td>Pengajuan pembayaran piutang; kertas kerja &amp; penyesuaian CKPN; download nominatif.</td></tr>
+    <tr><td><span class="role">Accounting Approver</span></td><td>Semua cabang</td><td>Validasi akuntansi (pembentukan piutang), penanganan Early Termination, approve pembayaran, approve CKPN.</td></tr>
+    <tr><td><span class="role">Business Maker</span></td><td>Semua cabang</td><td>Surat pengantar klaim, pengajuan perubahan status klaim.</td></tr>
+    <tr><td><span class="role">Auditor</span></td><td>Semua cabang</td><td>Hanya lihat (read-only), termasuk semua antrian approval.</td></tr>
+    <tr><td><span class="role">Super Admin</span></td><td>Semua</td><td>Master data, user, role &amp; permission.</td></tr>
+  </tbody>
+</table>
+</div>
+<div class="note"><b>Satu tombol, satu orang</b>Tombol aksi hanya muncul untuk role yang berhak <em>dan</em> hanya saat piutang ada di tahap role tersebut. Kalau tombol yang dicari tidak ada, cek dulu status piutangnya di bagian <a href="#status">Arti status</a>.</div>
+
+<!-- ============================================================ -->
+<h2 id="dasar">Dasar penggunaan</h2>
+
+<h3>Login</h3>
+<p>Buka alamat aplikasi, masukkan <span class="ui">Username</span> dan <span class="ui">Password</span>, klik <span class="ui">Sign in</span>.</p>
+<figure><img loading="lazy" src="img/00-login.png" alt="Halaman login"><figcaption>Halaman login.</figcaption></figure>
+
+<h3>Dashboard</h3>
+<p>Isi dashboard menyesuaikan role. Kotak yang paling penting untuk semua role: <span class="ui">Waiting for your approval</span> (pekerjaan yang menunggu Anda) dan <span class="ui">My requests in progress</span> (pengajuan Anda yang masih berjalan). Angka berwarna merah menandakan ada yang perlu dicek (mis. panggilan ke core/RPA gagal).</p>
+<figure><img loading="lazy" src="img/00-dashboard.png" alt="Dashboard super admin"><figcaption>Contoh dashboard (Super Admin melihat semua widget).</figcaption></figure>
+
+<h3>Approval Queue — satu tempat untuk semua approval</h3>
+<p>Menu <span class="ui">Workflow → Approval Queue</span> mengumpulkan semua permintaan approval lintas modul (piutang, validasi akuntansi, status klaim, pembayaran, CKPN, penyesuaian CKPN).</p>
+<ul>
+  <li><span class="ui">My Pending</span> — menunggu tindakan Anda.</li>
+  <li><span class="ui">All Pending</span> — semua yang pending (hanya Super Admin &amp; Auditor).</li>
+  <li><span class="ui">My Requests</span> — yang Anda ajukan.</li>
+  <li><span class="ui">History</span> — riwayat yang sudah selesai.</li>
+</ul>
+<p>Di tiap baris tersedia <span class="ui">Details</span> (rincian step &amp; timeline), <span class="ui">View Original</span> (buka halaman aslinya), serta <span class="ui">Approve</span> / <span class="ui">Return</span> / <span class="ui">Reject</span> bila Anda yang sedang giliran. Gunakan filter (ikon corong) untuk menyaring berdasarkan workflow, cabang, tanggal, atau tanggal cutoff CKPN.</p>
+<figure><img loading="lazy" src="img/00-approval-queue.png" alt="Approval Queue"><figcaption>Approval Queue: semua jenis approval dalam satu tabel.</figcaption></figure>
+
+<h3>Halaman detail piutang</h3>
+<p>Klik baris di <span class="ui">Insurance Receivables</span> untuk membuka detail. Bagian atas berisi tab <span class="ui">Summary</span> (status, debitur, klaim), <span class="ui">Loan snapshot</span> (data dari core), dan tab tambahan seperti <span class="ui">Pending approval</span> bila ada. Tombol aksi ada di kanan atas dan dikelompokkan: <span class="ui">Approval</span>, <span class="ui">System</span>, <span class="ui">Claim Status</span>.</p>
+<p>Bagian bawah berisi tab: <span class="ui">Stage timeline</span> (jejak semua kejadian), <span class="ui">Payments</span>, <span class="ui">Payment requests</span>, <span class="ui">Claim document checklist</span>, <span class="ui">Claim status history</span>, <span class="ui">Cover letters</span>.</p>
+<figure><img loading="lazy" src="img/09-view.png" alt="Detail piutang"><figcaption>Detail piutang yang sudah terbentuk dan sudah Early Termination.</figcaption></figure>
+
+<!-- ============================================================ -->
+<h2 id="branch-maker">1. Branch Maker</h2>
+<p>Branch Maker memulai seluruh proses dan hanya melihat piutang cabangnya sendiri.</p>
+<figure><img loading="lazy" src="img/01-dashboard.png" alt="Dashboard Branch Maker"><figcaption>Dashboard Branch Maker: pengajuan yang berjalan, yang di-return, dan yang butuh perhatian.</figcaption></figure>
+
+<h3>1.1 Membuat piutang baru</h3>
+<ol class="steps">
+  <li>Buka <span class="ui">Insurance Receivables</span> → klik <span class="ui">New Insurance receivable</span>.</li>
+  <li>Isi <span class="ui">Loan account number</span> (contoh <code>3010010000000065</code>), <span class="ui">Date of death</span>, <span class="ui">Death condition</span>, dan <span class="ui">Insurance company</span>. CIF nggak perlu diisi, otomatis diambil dari core banking saat inquiry; <span class="ui">Claim status</span> otomatis ON PROSES.</li>
+  <li>Klik <span class="ui">Create</span>.</li>
+</ol>
+<figure><img loading="lazy" src="img/01-create.png" alt="Form create piutang"><figcaption>Form pembuatan piutang.</figcaption></figure>
+<p><b>Yang terjadi setelah Create:</b> sistem menjalankan inquiry pinjaman ke core banking di background (nama, outstanding, kolektibilitas, produk, rekening angsuran, dsb.). Bila inquiry sukses, piutang <b>otomatis diajukan</b> ke approval awal dan RPA mengajukan perubahan rekening angsuran ke rekening OPER cabang (format <code>&lt;kode cabang&gt;000OPER</code>, mis. <code>002000OPER</code>) di Fincloud. Perubahan itu harus di-approve di Fincloud sebelum Branch Approver bisa approve.</p>
+<p><b>Pilihan Death condition</b> menentukan dokumen kondisional yang wajib: Meninggal di rumah sakit → Surat Keterangan RS; kecelakaan → Surat Kepolisian; luar negeri → Surat Kedutaan; di rumah → Surat Kelurahan / kronologis RT/RW; Akta kematian Dukcapil.</p>
+<figure><img loading="lazy" src="img/01-list.png" alt="Daftar piutang"><figcaption>Daftar piutang cabang beserta statusnya.</figcaption></figure>
+
+<h3>1.2 Upload dokumen klaim</h3>
+<ol class="steps">
+  <li>Buka detail piutang → tab bawah <span class="ui">Claim document checklist</span>. Judul tabel menunjukkan progres, mis. <em>10/10 documents uploaded</em>.</li>
+  <li>Pada baris dokumen klik <span class="ui">Upload</span> (atau <span class="ui">Replace</span> untuk mengganti), pilih file <b>PDF</b>, klik <span class="ui">Submit</span>.</li>
+  <li>Kalau kondisi meninggal salah, klik <span class="ui">Set death condition</span>; daftar dokumen kondisional ikut menyesuaikan.</li>
+</ol>
+<figure><img loading="lazy" src="img/01-checklist.png" alt="Checklist dokumen"><figcaption>Checklist dokumen: wajib (Required), kondisional (Conditional), dan statusnya.</figcaption></figure>
+<figure><img loading="lazy" src="img/01-upload.png" alt="Modal upload dokumen"><figcaption>Upload / ganti dokumen (PDF).</figcaption></figure>
+<div class="note"><b>Kapan dokumen masih bisa diubah?</b>Selama piutang masih Draft atau Returned, dokumen bebas di-upload/diganti. Setelah diajukan, hanya slot yang masih kosong yang bisa diisi, dan hanya sampai surat pengantar ke asuransi dibuat.</div>
+
+<h3>1.3 Piutang dikembalikan (Returned)</h3>
+<p>Bila approver melakukan <span class="ui">Return</span>, status menjadi <b>Returned to branch maker</b>. Alasan pengembalian ada di tab <span class="ui">Stage timeline</span>.</p>
+<ol class="steps">
+  <li>Baca catatan approver di <span class="ui">Stage timeline</span>.</li>
+  <li>Ganti dokumen di checklist bila diminta.</li>
+  <li>Klik <span class="ui">Edit</span>, perbaiki data bila perlu, lalu <span class="ui">Save changes</span>. Simpan tetap wajib walau hanya dokumen yang diganti: menyimpan inilah yang memicu inquiry ulang dan pengajuan ulang otomatis.</li>
+  <li>Rantai approval <b>mulai lagi dari Branch Approver</b>.</li>
+</ol>
+<figure><img loading="lazy" src="img/01-view-returned.png" alt="Piutang returned"><figcaption>Piutang berstatus Returned to branch maker; tombol Edit tersedia.</figcaption></figure>
+<figure><img loading="lazy" src="img/01-timeline.png" alt="Stage timeline"><figcaption>Stage timeline: catatan "KTP ahli waris buram, mohon upload ulang." dari Branch Approver.</figcaption></figure>
+<figure><img loading="lazy" src="img/01-edit.png" alt="Edit piutang"><figcaption>Halaman Edit: data draft dan snapshot hasil inquiry (read-only).</figcaption></figure>
+
+<h3>1.4 Inquiry gagal</h3>
+<p>Bila core banking tidak merespons, status sistem menjadi <b>Inquiry failed</b> dan pesan error tampil di <span class="ui">Last error</span>. Buka menu <span class="ui">System</span>:</p>
+<ul>
+  <li><span class="ui">Retry Inquiry</span> — jalankan ulang inquiry.</li>
+  <li><span class="ui">Cancel</span> — batalkan piutang (wajib isi alasan; final).</li>
+</ul>
+<figure><img loading="lazy" src="img/01-view-failed.png" alt="Inquiry gagal"><figcaption>Draft dengan inquiry gagal; menu System berisi Retry Inquiry dan Cancel.</figcaption></figure>
+
+<!-- ============================================================ -->
+<h2 id="branch-approver">2. Branch Approver</h2>
+<p>Approval tingkat 1, hanya untuk piutang cabang sendiri.</p>
+<div class="warn"><b>Sebelum approve</b>Pastikan perubahan rekening angsuran ke OPER cabang yang diajukan RPA sudah di-approve di Fincloud. Saat Anda klik Approve, sistem melakukan inquiry ulang dan <b>menolak approval</b> bila rekening angsuran belum OPER cabang. Bila RPA-nya gagal, gunakan <span class="ui">System → Retry OPER Account RPA</span> (setelah memastikan di Fincloud tidak ada perubahan yang masih pending).</div>
+<ol class="steps">
+  <li>Buka <span class="ui">Approval Queue</span> → tab <span class="ui">My Pending</span>.</li>
+  <li>Klik <span class="ui">Details</span> untuk melihat step approval dan timeline, atau <span class="ui">View Original</span> untuk membuka detail piutang dan memeriksa dokumen.</li>
+  <li>Di detail piutang, buka menu <span class="ui">Approval</span> → pilih <span class="ui">Approve</span>, <span class="ui">Return</span>, atau <span class="ui">Reject</span>.</li>
+  <li>Isi catatan (wajib untuk Return &amp; Reject) → <span class="ui">Confirm</span>.</li>
+</ol>
+<figure><img loading="lazy" src="img/02-queue.png" alt="Antrian Branch Approver"><figcaption>Antrian approval Branch Approver.</figcaption></figure>
+<figure><img loading="lazy" src="img/02-queue-details.png" alt="Detail approval"><figcaption>Details: urutan step (Step 1–3, role, status) dan timeline pengajuan.</figcaption></figure>
+<figure><img loading="lazy" src="img/02-view.png" alt="Menu Approval"><figcaption>Menu Approval di detail piutang.</figcaption></figure>
+<figure><img loading="lazy" src="img/02-approve.png" alt="Konfirmasi approve"><figcaption>Konfirmasi Approve (catatan opsional).</figcaption></figure>
+<figure><img loading="lazy" src="img/02-return.png" alt="Konfirmasi return"><figcaption>Return: catatan wajib, piutang kembali ke Branch Maker.</figcaption></figure>
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Aksi</th><th>Akibat</th></tr></thead>
+  <tbody>
+    <tr><td><span class="ui">Approve</span></td><td>Lanjut ke step berikutnya (Insurance Approver).</td></tr>
+    <tr><td><span class="ui">Return</span></td><td>Kembali ke Branch Maker untuk diperbaiki; setelah diajukan ulang, approval mulai lagi dari step 1.</td></tr>
+    <tr><td><span class="ui">Reject</span></td><td>Piutang ditolak permanen (status final).</td></tr>
+  </tbody>
+</table>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="insurance-approver">3. Insurance Approver</h2>
+<p>Approval tingkat 2, untuk semua cabang. Caranya sama dengan Branch Approver: <span class="ui">Approval Queue → My Pending</span>, periksa detail &amp; dokumen, lalu <span class="ui">Approval → Approve / Return / Reject</span>.</p>
+<figure><img loading="lazy" src="img/03-queue.png" alt="Antrian Insurance Approver"><figcaption>Antrian Insurance Approver.</figcaption></figure>
+<figure><img loading="lazy" src="img/03-view.png" alt="Approval Insurance Approver"><figcaption>Menu Approval di piutang yang sedang di step 2.</figcaption></figure>
+
+<!-- ============================================================ -->
+<h2 id="business-approver">4. Business Approver</h2>
+<h3>4.1 Approval tingkat 3 (terakhir)</h3>
+<p>Langkahnya sama dengan approver sebelumnya. Setelah Business Approver approve, approval awal selesai: status menjadi <b>Collectability confirmation pending</b> dan RPA mengajukan perubahan kolektibilitas ke 5 (Manual) di Fincloud untuk di-approve IT.</p>
+<figure><img loading="lazy" src="img/04-queue.png" alt="Antrian Business Approver"><figcaption>Antrian Business Approver: approval awal dan perubahan status klaim.</figcaption></figure>
+<figure><img loading="lazy" src="img/04-view.png" alt="Approval tingkat 3"><figcaption>Approval tingkat 3.</figcaption></figure>
+
+<h3>4.2 Approve perubahan status klaim</h3>
+<p>Saat Business Maker mengajukan perubahan status klaim, permintaan muncul di Approval Queue (workflow <em>Claim Status Update</em>).</p>
+<ol class="steps">
+  <li>Buka piutangnya → tab atas <span class="ui">Pending claim status update</span> untuk melihat dari/ke status, pengaju, dan alasan.</li>
+  <li>Menu <span class="ui">Claim Status</span> → <span class="ui">Approve Claim Status Update</span>, <span class="ui">Reject Claim Status Update</span>, atau <span class="ui">Return Claim Status Update</span>.</li>
+</ol>
+<figure><img loading="lazy" src="img/04-claim-status.png" alt="Approve status klaim"><figcaption>Permintaan ON PROSES → DISETUJUI ASURANSI menunggu Business Approver.</figcaption></figure>
+<p>Semua permintaan juga bisa dilihat di menu <span class="ui">Claim Status Change Requests</span>.</p>
+<figure><img loading="lazy" src="img/04-csr-list.png" alt="Daftar permintaan status klaim"><figcaption>Daftar permintaan perubahan status klaim.</figcaption></figure>
+
+<!-- ============================================================ -->
+<h2 id="it">5. IT User</h2>
+<p>IT memastikan dua perubahan di Fincloud sudah benar sebelum piutang masuk ke Accounting: kolektibilitas = 5 dan rekening angsuran = OPER cabang.</p>
+<figure><img loading="lazy" src="img/05-dashboard.png" alt="Dashboard IT"><figcaption>Dashboard IT: jumlah piutang menunggu konfirmasi kolek 5 &amp; OPER, error RPA/core, dan kegagalan API 24 jam.</figcaption></figure>
+<ol class="steps">
+  <li>Di Fincloud, approve perubahan kolektibilitas (5, Manual) yang diajukan RPA. (Bila RPA dimatikan, ubah kolektibilitas manual di Fincloud.)</li>
+  <li>Di aplikasi, buka piutang berstatus <b>Collectability confirmation pending</b>.</li>
+  <li>Menu <span class="ui">System</span> → <span class="ui">Confirm Collectability &amp; OPER Change</span> → <span class="ui">Confirm</span>.</li>
+  <li>Sistem melakukan inquiry ulang. Bila kolek 5 dan rekening OPER cocok, piutang lanjut ke <b>Accounting validation</b>. Bila belum, muncul pesan error yang menyebutkan nilai aktual; perbaiki di Fincloud lalu ulangi.</li>
+</ol>
+<figure><img loading="lazy" src="img/05-view.png" alt="Menu System IT"><figcaption>Menu System untuk IT.</figcaption></figure>
+<figure><img loading="lazy" src="img/05-confirm.png" alt="Konfirmasi kolek"><figcaption>Konfirmasi perubahan kolektibilitas &amp; OPER.</figcaption></figure>
+<p>Bila RPA kolektibilitas gagal, gunakan <span class="ui">System → Retry Collectability RPA</span> (hanya setelah memastikan di Fincloud tidak ada perubahan yang masih pending, agar tidak dobel).</p>
+<h3>API Integration Logs</h3>
+<p>Menu <span class="ui">Audit → API Integration Logs</span> mencatat setiap panggilan ke core banking, TRS, dan RPA beserta request/response. Gunakan untuk investigasi bila ada transaksi gagal. Dari detail piutang juga bisa lewat <span class="ui">System → View API Logs</span>.</p>
+<figure><img loading="lazy" src="img/05-api-logs.png" alt="API logs"><figcaption>API Integration Logs.</figcaption></figure>
+
+<!-- ============================================================ -->
+<h2 id="accounting-maker">6. Accounting Maker</h2>
+<figure><img loading="lazy" src="img/06-dashboard.png" alt="Dashboard Accounting Maker"><figcaption>Dashboard Accounting Maker: pembayaran bulan ini, permintaan pembayaran terbuka, GL yang perlu rekonsiliasi, dan CKPN terakhir.</figcaption></figure>
+
+<h3>6.1 Mencatat pembayaran klaim (Receivable Payment)</h3>
+<p>Dilakukan saat dana klaim dari asuransi sudah diterima.</p>
+<ol class="steps">
+  <li>Buka piutang → tab bawah <span class="ui">Payments</span> → <span class="ui">Create Receivable Payment</span>.</li>
+  <li>Pilih <span class="ui">Payment Source</span>:
+    <ul>
+      <li><b>Debit from Debtor's Saving</b> — sistem langsung menampilkan data rekening tabungan debitur (nama, produk, status, saldo tersedia) untuk dicek.</li>
+      <li><b>Debit from Current Account Mandiri 02</b> — hanya muncul bila fitur ini diaktifkan.</li>
+    </ul></li>
+  <li>Isi <span class="ui">Amount</span> (tidak boleh melebihi sisa piutang) dan <span class="ui">Maker notes</span> → <span class="ui">Submit</span>.</li>
+  <li>Permintaan masuk ke Accounting Approver. Setelah disetujui, sistem menjalankan transaksi GL-to-GL di core dan mencatat pembayaran.</li>
+</ol>
+<figure><img loading="lazy" src="img/06-payments.png" alt="Tab payments"><figcaption>Tab Payments: riwayat pembayaran yang sudah tercatat.</figcaption></figure>
+<figure><img loading="lazy" src="img/06-payment-create.png" alt="Form pembayaran"><figcaption>Form Create Receivable Payment.</figcaption></figure>
+<div class="note"><b>Satu permintaan terbuka per piutang</b>Selama masih ada permintaan pembayaran yang belum selesai, permintaan baru tidak bisa dibuat.</div>
+
+<h3>6.2 Kertas kerja CKPN bulanan</h3>
+<ol class="steps">
+  <li>Buka <span class="ui">CKPN → CKPN Workpapers</span> → <span class="ui">Create All Branch Workpapers</span>, isi <span class="ui">Tanggal Cutoff</span> (akhir bulan) → <span class="ui">Submit</span>. Satu kertas kerja dibuat per cabang dan dihitung di background.</li>
+  <li>Buka kertas kerja cabang → periksa ringkasan (total piutang, CKPN terhitung, penyesuaian, CKPN final) dan tab <span class="ui">CKPN items</span> (per debitur: umur, bucket, bobot, tarif, nilai CKPN).</li>
+  <li>Bila ada debitur yang CKPN-nya perlu diubah: di baris item klik <span class="ui">Request CKPN Adjustment</span>, isi <span class="ui">Requested final CKPN amount</span> dan <span class="ui">Reason</span> → <span class="ui">Submit</span>. Penyesuaian di-approve terpisah oleh Accounting Approver.</li>
+  <li>Bila data piutang berubah setelah generate, gunakan <span class="ui">Workpaper → Recalculate</span>.</li>
+  <li>Ajukan: <span class="ui">Workpaper → Submit</span>, atau dari daftar centang beberapa kertas kerja lalu bulk submit.</li>
+  <li>Setelah semua kertas kerja cutoff tersebut approved: <span class="ui">Download Nominatif CKPN</span>, pilih tanggal cutoff → file XLSX semua cabang untuk jurnal CKPN manual di core.</li>
+</ol>
+<div class="warn"><b>Kertas kerja tidak bisa dibuat bila…</b>masih ada piutang yang belum selesai prosesnya (masih approval, validasi, Early Termination belum tuntas) atau permintaan perubahan status klaim yang pending untuk cutoff tersebut. Selesaikan dulu, lalu buat ulang.</div>
+<figure><img loading="lazy" src="img/06-ckpn-list.png" alt="Daftar kertas kerja CKPN"><figcaption>Daftar kertas kerja CKPN dengan total per kolom.</figcaption></figure>
+<figure><img loading="lazy" src="img/06-ckpn-create.png" alt="Create all branch"><figcaption>Create All Branch Workpapers: cukup isi tanggal cutoff.</figcaption></figure>
+<figure><img loading="lazy" src="img/06-ckpn-view.png" alt="Detail kertas kerja"><figcaption>Detail kertas kerja dan daftar item CKPN.</figcaption></figure>
+<figure><img loading="lazy" src="img/06-ckpn-adjust.png" alt="Request CKPN adjustment"><figcaption>Request CKPN Adjustment pada salah satu item.</figcaption></figure>
+<figure><img loading="lazy" src="img/06-ckpn-submit.png" alt="Submit kertas kerja"><figcaption>Menu Workpaper: Recalculate dan Submit.</figcaption></figure>
+<figure><img loading="lazy" src="img/06-ckpn-nominative.png" alt="Download nominatif"><figcaption>Download Nominatif CKPN (XLSX semua cabang).</figcaption></figure>
+<p>Semua penyesuaian CKPN bisa dipantau di menu <span class="ui">CKPN Adjustments</span>. Penyesuaian yang masih draft/returned bisa diedit atau dibatalkan (<span class="ui">Cancel</span>).</p>
+<figure><img loading="lazy" src="img/06-adjustments.png" alt="Daftar CKPN adjustment"><figcaption>Daftar CKPN Adjustments.</figcaption></figure>
+
+<!-- ============================================================ -->
+<h2 id="accounting-approver">7. Accounting Approver</h2>
+<figure><img loading="lazy" src="img/07-queue.png" alt="Antrian Accounting Approver"><figcaption>Antrian Accounting Approver: validasi akuntansi, pembayaran, kertas kerja &amp; penyesuaian CKPN.</figcaption></figure>
+
+<h3>7.1 Validasi akuntansi (pembentukan piutang)</h3>
+<ol class="steps">
+  <li>Buka piutang berstatus <b>Accounting validation</b> (dari Approval Queue → <span class="ui">View Original</span>).</li>
+  <li>Menu <span class="ui">Approval</span> → <span class="ui">Approve</span> → <span class="ui">Confirm</span>.</li>
+</ol>
+<p><b>Yang dijalankan sistem saat Approve:</b></p>
+<ol>
+  <li>Posting angsuran yang masih tertunggak dari rekening angsuran.</li>
+  <li>Mengambil <b>Contract Outstanding</b> dari TRS per tanggal hari itu.</li>
+  <li>Memproses refund autodebet yang terjadi setelah tanggal meninggal.</li>
+  <li>Membentuk piutang: nilai piutang = Contract Outstanding (harus &gt; 0 dan tidak melebihi outstanding Fincloud; kolek harus tetap 5 dan rekening OPER harus cocok).</li>
+  <li>Menjalankan <b>Early Termination</b> otomatis di background.</li>
+</ol>
+<p><span class="ui">Return</span> mengembalikan piutang ke Branch Maker; <span class="ui">Reject</span> menolak permanen.</p>
+<figure><img loading="lazy" src="img/07-validation.png" alt="Validasi akuntansi"><figcaption>Menu Approval untuk validasi akuntansi.</figcaption></figure>
+<figure><img loading="lazy" src="img/07-validation-approve.png" alt="Approve validasi"><figcaption>Konfirmasi Approve.</figcaption></figure>
+<div class="note"><b>Repayment gagal?</b>Bila posting angsuran gagal, menu <span class="ui">System</span> menampilkan <span class="ui">Retry Repayment</span> (coba ulang setelah cek saldo) atau <span class="ui">Resolve Repayment</span> (bila sudah diposting manual di core; sistem memverifikasi outstanding sudah turun).</div>
+
+<h3>7.2 Early Termination gagal</h3>
+<p>Bila Early Termination otomatis gagal, status sistem menjadi <b>Early termination failed</b> dan alasannya tampil di <span class="ui">Last error</span>. Buka menu <span class="ui">System</span>:</p>
+<ul>
+  <li><span class="ui">Retry Early Termination</span> — jalankan ulang (komponen dana yang sudah terbukti masuk dipakai ulang; cek saldo, data pinjaman, dan ET diulang).</li>
+  <li><span class="ui">Verify &amp; Resolve Early Termination</span> — hanya setelah ET dieksekusi <b>manual di core</b>. Sistem memverifikasi lewat inquiry; selesai bila core menjawab kode 77 (Data Not Found).</li>
+  <li><span class="ui">Resolve Top Up Transaction</span> — muncul bila transaksi top-up GL (spread / contract) statusnya tidak pasti. Pakai hanya setelah memverifikasi referensi GL di core.</li>
+  <li><span class="ui">Retry Restore Repayment Account RPA</span> — bila RPA pengembalian rekening angsuran setelah ET gagal.</li>
+</ul>
+<figure><img loading="lazy" src="img/07-et-failed.png" alt="ET gagal"><figcaption>Piutang dengan Early Termination gagal.</figcaption></figure>
+<figure><img loading="lazy" src="img/07-et-resolve.png" alt="Verify and resolve"><figcaption>Verify &amp; Resolve Early Termination setelah eksekusi manual di core.</figcaption></figure>
+
+<h3>7.3 Approve pembayaran piutang</h3>
+<ol class="steps">
+  <li>Buka piutang → tab <span class="ui">Payment requests</span> (atau dari Approval Queue).</li>
+  <li>Periksa nominal &amp; sumber dana → <span class="ui">Approve</span> atau <span class="ui">Reject</span> (catatan wajib).</li>
+  <li>Bila transaksi GL gagal, status permintaan menjadi gagal dan tersedia <span class="ui">Retry</span>.</li>
+</ol>
+<figure><img loading="lazy" src="img/07-payment-requests.png" alt="Payment requests"><figcaption>Permintaan pembayaran menunggu approval.</figcaption></figure>
+
+<h3>7.4 Approve kertas kerja &amp; penyesuaian CKPN</h3>
+<ol class="steps">
+  <li>Buka kertas kerja yang sudah di-submit → menu <span class="ui">Approval</span> → <span class="ui">Approve</span> / <span class="ui">Return</span> / <span class="ui">Reject</span>. Dari daftar kertas kerja juga bisa bulk approve.</li>
+  <li>Penyesuaian CKPN: tab <span class="ui">CKPN adjustments</span> di kertas kerja (atau Approval Queue) → Approve / Return / Reject. Penyesuaian yang disetujui langsung mengubah CKPN final item tersebut.</li>
+</ol>
+<figure><img loading="lazy" src="img/07-ckpn-approve.png" alt="Approve CKPN"><figcaption>Approval kertas kerja CKPN.</figcaption></figure>
+<figure><img loading="lazy" src="img/07-adjustment.png" alt="CKPN adjustments"><figcaption>Daftar penyesuaian CKPN pada kertas kerja.</figcaption></figure>
+
+<!-- ============================================================ -->
+<h2 id="business-maker">8. Business Maker</h2>
+<h3>8.1 Surat pengantar klaim ke asuransi</h3>
+<ol class="steps">
+  <li>Buka piutang → tab <span class="ui">Cover letters</span> → <span class="ui">Generate / reuse letter</span>.</li>
+  <li>Modal menampilkan hasil pengecekan (checklist lengkap, atau daftar peringatan). Pilih <span class="ui">Letter date</span> → konfirmasi.</li>
+  <li>Unduh dengan <span class="ui">PDF</span> atau lihat dengan <span class="ui">Preview</span>, lalu kirim ke asuransi bersama dokumen klaim.</li>
+</ol>
+<div class="note"><b>Syarat</b>Surat baru bisa dibuat setelah Contract Outstanding tersedia (setelah validasi akuntansi). Nomor surat permanen; generate ulang untuk tipe klaim yang sama akan memakai surat yang sudah ada. Setelah surat dibuat, dokumen klaim tidak bisa diganti lagi.</div>
+<figure><img loading="lazy" src="img/08-cover-letters.png" alt="Cover letters"><figcaption>Surat pengantar yang sudah dibuat.</figcaption></figure>
+<figure><img loading="lazy" src="img/08-cover-generate.png" alt="Generate cover letter"><figcaption>Generate surat pengantar.</figcaption></figure>
+
+<h3>8.2 Update status klaim</h3>
+<ol class="steps">
+  <li>Buka piutang → menu <span class="ui">Claim Status</span> → <span class="ui">Update Claim Status</span>.</li>
+  <li>Pilih <span class="ui">Target claim status</span> (mis. DISETUJUI ASURANSI / DITOLAK ASURANSI), isi <span class="ui">Reason</span>, lampirkan <span class="ui">Supporting document</span> (surat dari asuransi) → <span class="ui">Submit</span>.</li>
+  <li>Permintaan diteruskan ke Business Approver. Selama masih pending, permintaan baru tidak bisa dibuat. Permintaan yang di-return bisa diedit lalu diajukan ulang di menu <span class="ui">Claim Status Change Requests</span>, atau dibatalkan dengan <span class="ui">Cancel</span>.</li>
+</ol>
+<figure><img loading="lazy" src="img/08-claim-status.png" alt="Menu claim status"><figcaption>Menu Claim Status.</figcaption></figure>
+<figure><img loading="lazy" src="img/08-claim-status-modal.png" alt="Update claim status"><figcaption>Form Update Claim Status.</figcaption></figure>
+<figure><img loading="lazy" src="img/08-csr-list.png" alt="Daftar permintaan"><figcaption>Daftar permintaan perubahan status klaim.</figcaption></figure>
+<p>Status klaim memengaruhi perhitungan CKPN bulan berikutnya.</p>
+
+<!-- ============================================================ -->
+<h2 id="auditor">9. Auditor</h2>
+<p>Auditor bisa melihat semua menu, data, approval (termasuk tab <span class="ui">All Pending</span> di Approval Queue), stage timeline, dan API log, tetapi tidak punya tombol aksi apa pun.</p>
+<figure><img loading="lazy" src="img/09-dashboard.png" alt="Dashboard auditor"><figcaption>Dashboard Auditor.</figcaption></figure>
+
+<!-- ============================================================ -->
+<h2 id="super-admin">10. Super Admin</h2>
+<p>Super Admin mengelola master data dan akses:</p>
+<div class="cards">
+  <div class="card"><h4>Users</h4><p>Buat user, set cabang (<em>Branch office</em>) dan role. Role cabang (Branch Maker/Approver) hanya melihat data cabangnya.</p></div>
+  <div class="card"><h4>Roles</h4><p>Permission per role (Filament Shield). Ubah hanya bila paham dampaknya.</p></div>
+  <div class="card"><h4>Branch Offices</h4><p>Kode &amp; nama cabang. Kode cabang dipakai untuk rekening OPER.</p></div>
+  <div class="card"><h4>Insurance Companies</h4><p>Asuransi, tipe klaim (AJK / Credit), bobot CKPN, penerima &amp; alamat surat.</p></div>
+  <div class="card"><h4>Claim Document Types &amp; Requirements</h4><p>Jenis dokumen dan dokumen wajib/kondisional per tipe klaim.</p></div>
+  <div class="card"><h4>Claim Statuses</h4><p>Status klaim (ON PROSES, DISETUJUI, DITOLAK ASURANSI, dst.).</p></div>
+  <div class="card"><h4>CKPN Age Buckets &amp; Calculation Rules</h4><p>Bucket umur piutang dan aturan perhitungan CKPN.</p></div>
+  <div class="card"><h4>Cover letter numbering</h4><p>Format penomoran surat pengantar.</p></div>
+</div>
+<figure><img loading="lazy" src="img/10-users.png" alt="Users"><figcaption>Daftar user.</figcaption></figure>
+<figure><img loading="lazy" src="img/10-user-create.png" alt="Buat user"><figcaption>Form user baru.</figcaption></figure>
+<figure><img loading="lazy" src="img/10-roles.png" alt="Roles"><figcaption>Daftar role.</figcaption></figure>
+<figure><img loading="lazy" src="img/10-insurance-companies.png" alt="Insurance companies"><figcaption>Master perusahaan asuransi.</figcaption></figure>
+<figure><img loading="lazy" src="img/10-doc-requirements.png" alt="Document requirements"><figcaption>Master kebutuhan dokumen klaim.</figcaption></figure>
+
+<!-- ============================================================ -->
+<h2 id="status">Lampiran A — Arti status</h2>
+<h3>Workflow status</h3>
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Status</th><th>Artinya</th><th>Menunggu</th></tr></thead>
+  <tbody>
+    <tr><td>Draft</td><td>Baru dibuat; inquiry berjalan atau gagal.</td><td>Sistem / Branch Maker</td></tr>
+    <tr><td>Submitted</td><td>Dalam approval awal 3 tingkat.</td><td>Branch → Insurance → Business Approver</td></tr>
+    <tr><td>Returned to branch maker</td><td>Dikembalikan untuk diperbaiki.</td><td>Branch Maker</td></tr>
+    <tr><td>Collectability confirmation pending</td><td>Approval awal selesai; menunggu kolek 5 &amp; OPER di Fincloud.</td><td>IT User</td></tr>
+    <tr><td>Accounting validation</td><td>Menunggu validasi akuntansi.</td><td>Accounting Approver</td></tr>
+    <tr><td>Receivable formed</td><td>Piutang terbentuk; Early Termination berjalan/selesai.</td><td>— (lihat System status)</td></tr>
+    <tr><td>Rejected / Cancelled</td><td>Final, tidak bisa diproses lagi.</td><td>—</td></tr>
+  </tbody>
+</table>
+</div>
+<h3>System status (proses otomatis)</h3>
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Status</th><th>Artinya</th></tr></thead>
+  <tbody>
+    <tr><td>Inquiry queued / processing / completed</td><td>Inquiry ke core antre / berjalan / sukses.</td></tr>
+    <tr><td>Inquiry failed</td><td>Inquiry gagal → Branch Maker: Retry Inquiry.</td></tr>
+    <tr><td>Early termination pending / queued / processing</td><td>Early Termination sedang diproses.</td></tr>
+    <tr><td>Early termination executed</td><td>ET sukses di core.</td></tr>
+    <tr><td>Early termination failed</td><td>ET gagal → Accounting Approver: Retry / Verify &amp; Resolve.</td></tr>
+    <tr><td>Early termination resolved</td><td>ET diselesaikan manual dan sudah diverifikasi.</td></tr>
+    <tr><td>Legacy imported</td><td>Piutang lama hasil migrasi (tanpa workflow; ikut CKPN &amp; pembayaran).</td></tr>
+  </tbody>
+</table>
+</div>
+<h3>Status klaim</h3>
+<p><b>ON PROSES</b> (default saat dibuat) → <b>DISETUJUI ASURANSI</b> atau <b>DITOLAK ASURANSI</b>, melalui pengajuan Business Maker dan approval Business Approver.</p>
+
+<!-- ============================================================ -->
+<h2 id="masalah">Lampiran B — Kalau ada masalah</h2>
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Gejala</th><th>Yang dilakukan</th><th>Oleh</th></tr></thead>
+  <tbody>
+    <tr><td>Inquiry failed</td><td><span class="ui">System → Retry Inquiry</span>, atau Cancel bila memang salah input.</td><td>Branch Maker</td></tr>
+    <tr><td>Approve ditolak karena rekening angsuran belum OPER</td><td>Approve perubahan RPA OPER di Fincloud dulu. Bila RPA gagal: <span class="ui">System → Retry OPER Account RPA</span>.</td><td>Branch Approver</td></tr>
+    <tr><td>Konfirmasi IT diblokir</td><td>Baca pesan error (nilai kolek / rekening aktual), perbaiki di Fincloud, ulangi konfirmasi.</td><td>IT User</td></tr>
+    <tr><td>Posting angsuran gagal saat validasi</td><td><span class="ui">Retry Repayment</span> atau <span class="ui">Resolve Repayment</span>.</td><td>Accounting Approver</td></tr>
+    <tr><td>Early Termination gagal</td><td><span class="ui">Retry Early Termination</span>, atau eksekusi manual di core lalu <span class="ui">Verify &amp; Resolve</span>.</td><td>Accounting Approver</td></tr>
+    <tr><td>Top-up GL status tidak pasti</td><td>Cek referensi GL di core, lalu <span class="ui">Resolve Top Up Transaction</span>.</td><td>Accounting Approver</td></tr>
+    <tr><td>Pembayaran gagal di GL</td><td><span class="ui">Retry</span> di tab Payment requests.</td><td>Accounting Approver</td></tr>
+    <tr><td>Kertas kerja CKPN tidak bisa dibuat</td><td>Selesaikan piutang/permintaan status klaim yang masih pending pada cutoff tersebut.</td><td>Accounting Maker</td></tr>
+    <tr><td>Tombol yang dicari tidak muncul</td><td>Cek role Anda dan status piutang (Lampiran A). Aksi hanya muncul di tahap yang tepat.</td><td>Semua</td></tr>
+  </tbody>
+</table>
+</div>
+<p>Untuk investigasi teknis, buka <span class="ui">System → View API Logs</span> di detail piutang atau menu <span class="ui">API Integration Logs</span>, dan tab <span class="ui">Stage timeline</span>.</p>
+
+<!-- ============================================================ -->
+<h2 id="update">Lampiran C — Update panduan ini</h2>
+<p>Teks ada di <code>docs/user-guide/index.html</code>; edit langsung. Screenshot ada di <code>docs/user-guide/img/</code> dan bisa dibuat ulang otomatis:</p>
+<pre><code>docs/user-guide/_tools/shoot.sh          # semua screenshot
+docs/user-guide/_tools/shoot.sh 06-      # hanya yang namanya diawali 06-</code></pre>
+<p>Script berjalan di sandbox tanpa network dengan database SQLite sementara (tidak menyentuh database lokal/produksi), membuat data demo (<code>_tools/seed-demo.php</code>), lalu mengambil screenshot sesuai daftar di <code>_tools/shots.mjs</code>. Butuh <code>bwrap</code>, PHP, Node, dan Chromium dari Playwright. Untuk screenshot baru: tambah satu baris di <code>shots.mjs</code>, jalankan script, lalu tambahkan <code>&lt;figure&gt;</code> di file ini.</p>
+</main>
+</div>
+</body>
+</html>

@@ -1,0 +1,95 @@
+// Screenshot spec. {id} placeholders come from ids.php (rec:<loan account>, wp:<branch code>, csr, adj).
+// Steps: click (button/link/menu item by exact name), clickText (any exact text, e.g. a tab), fill [label, value].
+// full: true = full-page shot; otherwise the 1440x900 viewport (use it for modals and dropdowns).
+const R = (acc) => `/admin/insurance-receivables/{rec:${acc}}`;
+const MAIN = '3010010000000065'; // formed + ET executed; pending claim status update; cover letter
+const AT_BM = '3010010000000073'; // waiting branch approver
+const AT_INS = '3010010000000081'; // waiting insurance approver
+const AT_BIZ = '3010010000000099'; // waiting business approver
+const AT_IT = '3010010000000107'; // waiting IT collectability confirmation
+const AT_ACC = '3010010000000115'; // waiting accounting validation
+const ET_FAILED = '3010010000000123'; // automatic Early Termination failed
+const RETURNED = '3010010000000131'; // returned to branch maker
+const FAILED = '3010010000000149'; // inquiry failed
+const PAID = '3010010000000156'; // claim approved, partly paid, open payment request
+
+export default [
+  // 00 — common
+  { file: '00-login', user: 'guest', url: '/admin/login' },
+  { file: '00-dashboard', user: 'test', url: '/admin', full: true },
+  { file: '00-approval-queue', user: 'test', url: '/admin/approval-queue', full: true },
+
+  // 01 — Branch Maker
+  { file: '01-dashboard', user: 'maker_002', url: '/admin' },
+  { file: '01-list', user: 'maker_002', url: '/admin/insurance-receivables', full: true },
+  { file: '01-create', user: 'maker_002', url: '/admin/insurance-receivables/create', steps: [{ fill: ['Loan account number', MAIN] }] },
+  { file: '01-view-failed', user: 'maker_002', url: R(FAILED), steps: [{ click: 'System' }] },
+  { file: '01-view-returned', user: 'maker_002', url: R(RETURNED), full: true },
+  { file: '01-timeline', user: 'maker_002', url: R(RETURNED), full: true, steps: [{ clickText: 'Stage timeline' }] },
+  { file: '01-checklist', user: 'maker_002', url: R(RETURNED), full: true, steps: [{ clickText: 'Claim document checklist' }] },
+  { file: '01-upload', user: 'maker_002', url: R(RETURNED), steps: [{ clickText: 'Claim document checklist' }, { click: 'Replace', wait: 800 }] },
+  { file: '01-edit', user: 'maker_002', url: `/admin/insurance-receivables/{rec:${RETURNED}}/edit`, full: true },
+
+  // 02 — Branch Approver
+  { file: '02-queue', user: 'approver_002', url: '/admin/approval-queue', full: true },
+  { file: '02-queue-details', user: 'approver_002', url: '/admin/approval-queue', steps: [{ click: 'Details', wait: 800 }] },
+  { file: '02-view', user: 'approver_002', url: R(AT_BM), steps: [{ click: 'Approval' }] },
+  { file: '02-approve', user: 'approver_002', url: R(AT_BM), steps: [{ click: 'Approval' }, { click: 'Approve', wait: 800 }] },
+  { file: '02-return', user: 'approver_002', url: R(AT_BM), steps: [{ click: 'Approval' }, { click: 'Return', wait: 800 }] },
+
+  // 03 — Insurance Approver
+  { file: '03-queue', user: 'insurance_approver', url: '/admin/approval-queue', full: true },
+  { file: '03-view', user: 'insurance_approver', url: R(AT_INS), steps: [{ click: 'Approval' }] },
+
+  // 04 — Business Approver
+  { file: '04-queue', user: 'business_approver', url: '/admin/approval-queue', full: true },
+  { file: '04-view', user: 'business_approver', url: R(AT_BIZ), steps: [{ click: 'Approval' }] },
+  { file: '04-claim-status', user: 'business_approver', url: R(MAIN), steps: [{ clickText: 'Pending claim status update' }, { click: 'Claim Status' }] },
+  { file: '04-csr-list', user: 'business_approver', url: '/admin/claim-status-change-requests', full: true },
+
+  // 05 — IT
+  { file: '05-dashboard', user: 'it_user', url: '/admin', full: true },
+  { file: '05-view', user: 'it_user', url: R(AT_IT), steps: [{ click: 'System' }] },
+  { file: '05-confirm', user: 'it_user', url: R(AT_IT), steps: [{ click: 'System' }, { click: 'Confirm Collectability & OPER Change', wait: 800 }] },
+  { file: '05-api-logs', user: 'it_user', url: '/admin/api-integration-logs', full: true },
+
+  // 06 — Accounting Maker
+  { file: '06-dashboard', user: 'accounting_maker', url: '/admin', full: true },
+  { file: '06-payments', user: 'accounting_maker', url: R(PAID), full: true, steps: [{ clickText: 'Payments' }] },
+  { file: '06-payment-create', user: 'accounting_maker', url: R(PAID), steps: [{ clickText: 'Payments' }, { click: 'Create Receivable Payment', wait: 800 }] },
+  { file: '06-ckpn-list', user: 'accounting_maker', url: '/admin/ckpn-workpapers', full: true },
+  { file: '06-ckpn-create', user: 'accounting_maker', url: '/admin/ckpn-workpapers', steps: [{ click: 'Create All Branch Workpapers', wait: 800 }] },
+  { file: '06-ckpn-view', user: 'accounting_maker', url: '/admin/ckpn-workpapers/{wp:002}', full: true },
+  { file: '06-ckpn-submit', user: 'accounting_maker', url: '/admin/ckpn-workpapers/{wp:002}', steps: [{ click: 'Workpaper' }] },
+  { file: '06-ckpn-adjust', user: 'accounting_maker', url: '/admin/ckpn-workpapers/{wp:002}', steps: [{ clickText: 'CKPN items' }, { click: 'Request CKPN Adjustment', wait: 800 }] },
+  { file: '06-ckpn-nominative', user: 'accounting_maker', url: '/admin/ckpn-workpapers', steps: [{ click: 'Download Nominatif CKPN', wait: 800 }] },
+  { file: '06-adjustments', user: 'accounting_maker', url: '/admin/ckpn-adjustments', full: true },
+
+  // 07 — Accounting Approver
+  { file: '07-queue', user: 'accounting_approver', url: '/admin/approval-queue', full: true },
+  { file: '07-validation', user: 'accounting_approver', url: R(AT_ACC), steps: [{ click: 'Approval' }] },
+  { file: '07-validation-approve', user: 'accounting_approver', url: R(AT_ACC), steps: [{ click: 'Approval' }, { click: 'Approve', wait: 800 }] },
+  { file: '07-et-failed', user: 'accounting_approver', url: R(ET_FAILED), steps: [{ click: 'System' }] },
+  { file: '07-et-resolve', user: 'accounting_approver', url: R(ET_FAILED), steps: [{ click: 'System' }, { click: 'Verify & Resolve Early Termination', wait: 800 }] },
+  { file: '07-payment-requests', user: 'accounting_approver', url: R(PAID), full: true, steps: [{ clickText: 'Payment requests' }] },
+  { file: '07-ckpn-approve', user: 'accounting_approver', url: '/admin/ckpn-workpapers/{wp:003}', steps: [{ click: 'Approval' }] },
+  { file: '07-adjustment', user: 'accounting_approver', url: '/admin/ckpn-workpapers/{wp:002}', full: true, steps: [{ clickText: 'CKPN adjustments', wait: 2000 }] },
+
+  // 08 — Business Maker
+  { file: '08-claim-status', user: 'business_maker', url: R(PAID), steps: [{ click: 'Claim Status' }] },
+  { file: '08-claim-status-modal', user: 'business_maker', url: R(PAID), steps: [{ click: 'Claim Status' }, { click: 'Update Claim Status', wait: 800 }] },
+  { file: '08-cover-letters', user: 'business_maker', url: R(MAIN), full: true, steps: [{ clickText: 'Cover letters' }] },
+  { file: '08-cover-generate', user: 'business_maker', url: R(PAID), steps: [{ clickText: 'Cover letters' }, { click: 'Generate / reuse letter', wait: 800 }] },
+  { file: '08-csr-list', user: 'business_maker', url: '/admin/claim-status-change-requests', full: true },
+
+  // 09 — Auditor
+  { file: '09-dashboard', user: 'auditor', url: '/admin', full: true },
+  { file: '09-view', user: 'auditor', url: R(MAIN), full: true },
+
+  // 10 — Super Admin
+  { file: '10-users', user: 'test', url: '/admin/users', full: true },
+  { file: '10-user-create', user: 'test', url: '/admin/users/create', full: true },
+  { file: '10-insurance-companies', user: 'test', url: '/admin/insurance-companies', full: true },
+  { file: '10-doc-requirements', user: 'test', url: '/admin/claim-document-requirements', full: true },
+  { file: '10-roles', user: 'test', url: '/admin/shield/roles', full: true },
+];
