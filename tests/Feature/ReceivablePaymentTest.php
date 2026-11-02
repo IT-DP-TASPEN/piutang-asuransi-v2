@@ -193,7 +193,7 @@ class ReceivablePaymentTest extends TestCase
         $result = app(ExecuteReceivablePaymentRequestAction::class)->handle($request, $approver);
 
         $this->assertSame(ReceivablePaymentRequest::STATUS_VALIDATION_FAILED, $result->status);
-        $this->assertStringContainsString('Active', $result->last_error_message);
+        $this->assertSame('Dormant saving account cannot be used.', $result->last_error_message);
         $this->assertSame(ApprovalRequest::STATUS_SUBMITTED, $request->approvalRequest->refresh()->status);
         $this->assertSame('10000.00', $receivable->refresh()->remaining_receivable_amount);
         $this->assertDatabaseCount('receivable_payments', 0);

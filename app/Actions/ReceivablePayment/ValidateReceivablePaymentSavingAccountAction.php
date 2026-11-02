@@ -57,15 +57,15 @@ class ValidateReceivablePaymentSavingAccountAction
             'ledgerBalance' => $this->optionalMoneyString($data['ledgerBalance'] ?? null),
         ];
 
-        if (strtolower((string) $snapshot['documentStatus']) !== 'active') {
-            throw ValidationException::withMessages([
-                'saving_account_number' => 'Saving account document status must be Active.',
-            ]);
-        }
-
         if ($this->isDormant($data)) {
             throw ValidationException::withMessages([
                 'saving_account_number' => 'Dormant saving account cannot be used.',
+            ]);
+        }
+
+        if (strtolower((string) $snapshot['documentStatus']) !== 'active') {
+            throw ValidationException::withMessages([
+                'saving_account_number' => 'Saving account document status must be Active.',
             ]);
         }
 

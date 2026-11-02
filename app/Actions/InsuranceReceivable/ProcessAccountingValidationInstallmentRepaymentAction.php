@@ -396,15 +396,15 @@ class ProcessAccountingValidationInstallmentRepaymentAction
         $data = $result['data'];
         $status = trim((string) ($data['documentStatus'] ?? ''));
 
-        if ($status !== 'Active') {
-            $message = 'Saving account document status must be Active.';
+        if ($this->isDormant($data)) {
+            $message = 'Dormant saving account cannot be used.';
             $this->markValidationFailed($repayment, $message, $result, $user);
 
             throw ValidationException::withMessages(['saving_account_number' => $message]);
         }
 
-        if ($this->isDormant($data)) {
-            $message = 'Dormant saving account cannot be used.';
+        if ($status !== 'Active') {
+            $message = 'Saving account document status must be Active.';
             $this->markValidationFailed($repayment, $message, $result, $user);
 
             throw ValidationException::withMessages(['saving_account_number' => $message]);

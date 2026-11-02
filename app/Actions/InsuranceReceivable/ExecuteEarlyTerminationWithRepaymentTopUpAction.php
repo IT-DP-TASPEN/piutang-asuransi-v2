@@ -442,6 +442,31 @@ class ExecuteEarlyTerminationWithRepaymentTopUpAction
             return null;
         }
 
+        $documentStatus = trim((string) ($result['data']['documentStatus'] ?? ''));
+
+        if (strcasecmp($documentStatus, 'Active') !== 0) {
+            $message = str_contains(strtolower($documentStatus), 'dormant')
+                ? 'Dormant saving account cannot be used.'
+                : 'Saving account document status must be Active.';
+            $inquiry = $this->createFailedBalanceInquiry(
+                insuranceReceivable: $receivable,
+                account: $account,
+                user: $user,
+                requestedAt: $requestedAt,
+                completedAt: $completedAt,
+                apiLog: $apiLog,
+                responseCode: $result['response_code'],
+                responseDescription: $result['description'],
+                status: EarlyTerminationBalanceInquiry::STATUS_FAILED,
+                errorMessage: $message,
+                context: $context,
+                fincloudOutstanding: $fincloudOutstanding,
+            );
+            $this->stopForTopUpFailure($receivable, $user, $message, $apiLog, balanceInquiry: $inquiry);
+
+            return null;
+        }
+
         try {
             $available = $this->moneyDecimal($result['data']['availableBalance'] ?? null, 'Balance inquiry availableBalance');
             $required = $this->max($fincloudOutstanding->minus($available), '0');

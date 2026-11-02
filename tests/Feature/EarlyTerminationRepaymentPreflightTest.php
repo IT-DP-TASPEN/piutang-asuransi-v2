@@ -308,6 +308,28 @@ class EarlyTerminationRepaymentPreflightTest extends TestCase
         $this->assertDatabaseCount('early_termination_transactions', 0);
     }
 
+    public function test_dormant_repayment_account_blocks_early_termination_top_up(): void
+    {
+        $receivable = $this->receivable();
+        Http::fake([
+            'http://core.test/inquiry/detail/loan' => Http::response($this->loanResponse()),
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => Http::response([
+                ...$this->balanceResponse('999999.00'),
+                'data' => [...$this->balanceResponse('999999.00')['data'], 'documentStatus' => 'Dormant'],
+            ]),
+        ]);
+
+        $result = app(ExecuteEarlyTerminationWithRepaymentTopUpAction::class)
+            ->handle($receivable, $this->accountingApprover());
+
+        $this->assertNull($result);
+        $inquiry = EarlyTerminationBalanceInquiry::query()->sole();
+        $this->assertSame(EarlyTerminationBalanceInquiry::STATUS_FAILED, $inquiry->status);
+        $this->assertSame('Dormant saving account cannot be used.', $inquiry->error_message);
+        $this->assertDatabaseCount('gl_to_gl_transactions', 0);
+        $this->assertDatabaseCount('early_termination_transactions', 0);
+    }
+
     public function test_ten_digit_saving_account_is_inquired_as_alt_number(): void
     {
         Http::fake(['http://core.test/saving/account/balanceByAccNoOrAltNo' => Http::response($this->balanceResponse('1.00'))]);
