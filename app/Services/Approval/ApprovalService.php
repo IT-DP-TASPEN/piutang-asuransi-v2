@@ -241,7 +241,7 @@ class ApprovalService
     /**
      * @return list<array{role_name: string|null}>
      */
-    private function workflowSteps(string $workflowCode): array
+    public function workflowSteps(string $workflowCode): array
     {
         $steps = self::WORKFLOW_STEPS[$workflowCode] ?? null;
 

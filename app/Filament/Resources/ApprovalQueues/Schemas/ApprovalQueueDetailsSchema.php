@@ -164,19 +164,24 @@ class ApprovalQueueDetailsSchema
             ->values()
             ->map(fn (ApprovalStep $step): array => [
                 'step' => 'Step '.$step->step_order,
-                'role' => match ($step->role_name) {
-                    'branch_approver' => 'BM / Branch Approver',
-                    'insurance_approver' => 'Manager Asuransi',
-                    'business_approver' => 'Manager Bisnis',
-                    null => 'Unassigned role',
-                    default => self::human($step->role_name),
-                },
+                'role' => self::roleLabel($step->role_name),
                 'status' => $step->status,
                 'actor' => $step->actor?->name,
                 'at' => $step->acted_at,
                 'notes' => $step->notes,
             ])
             ->all();
+    }
+
+    public static function roleLabel(?string $roleName): string
+    {
+        return match ($roleName) {
+            'branch_approver' => 'BM / Branch Approver',
+            'insurance_approver' => 'Manager Asuransi',
+            'business_approver' => 'Manager Bisnis',
+            null => 'Unassigned role',
+            default => self::human($roleName),
+        };
     }
 
     /**

@@ -389,14 +389,7 @@ class ApprovalQueueResource extends Resource
 
         return $query->whereHas('steps', function (Builder $query) use ($roleNames, $user): void {
             $query
-                ->where('status', ApprovalStep::STATUS_PENDING)
-                ->whereNotExists(function ($query): void {
-                    $query->selectRaw('1')
-                        ->from('approval_steps as earlier_steps')
-                        ->whereColumn('earlier_steps.approval_request_id', 'approval_steps.approval_request_id')
-                        ->where('earlier_steps.status', ApprovalStep::STATUS_PENDING)
-                        ->whereColumn('earlier_steps.step_order', '<', 'approval_steps.step_order');
-                })
+                ->currentPending()
                 ->where(function (Builder $query) use ($roleNames, $user): void {
                     $query
                         ->where(function (Builder $query) use ($roleNames, $user): void {

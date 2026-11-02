@@ -110,7 +110,7 @@ class StageLogsRelationManager extends RelationManager
             ]);
     }
 
-    private static function eventLabel(?string $event): string
+    public static function eventLabel(?string $event): string
     {
         // `it_` events are IT-team steps, not the pronoun.
         return preg_replace('/^It\b/', 'IT', Str::ucfirst(str_replace('_', ' ', (string) $event)));

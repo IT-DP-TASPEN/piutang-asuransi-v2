@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -27,6 +28,24 @@ class ApprovalStep extends Model
     public const STATUS_RETURNED = 'returned';
 
     public const STATUS_SKIPPED = 'skipped';
+
+    /**
+     * The step a request is currently waiting on: pending, with no earlier pending step.
+     *
+     * @param  Builder<ApprovalStep>  $query
+     */
+    public function scopeCurrentPending(Builder $query): void
+    {
+        $query
+            ->where('approval_steps.status', self::STATUS_PENDING)
+            ->whereNotExists(function ($query): void {
+                $query->selectRaw('1')
+                    ->from('approval_steps as earlier_steps')
+                    ->whereColumn('earlier_steps.approval_request_id', 'approval_steps.approval_request_id')
+                    ->where('earlier_steps.status', self::STATUS_PENDING)
+                    ->whereColumn('earlier_steps.step_order', '<', 'approval_steps.step_order');
+            });
+    }
 
     /**
      * @return BelongsTo<ApprovalRequest, $this>
