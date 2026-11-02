@@ -44,6 +44,7 @@ class InsuranceCoverLetterGenerationTest extends TestCase
         $this->assertRenderedFromTemplate($first->rendered_html);
         $this->assertStringContainsString('Kepada :</p>', $first->rendered_html);
         $this->assertStringContainsString('Up : Bag Klaim Asuransi', $first->rendered_html);
+        $this->assertStringContainsString('Dokumen ini diterbitkan secara otomatis oleh sistem.', $first->rendered_html);
         $this->assertStringContainsString('Dengan ini kami sampaikan bahwa nasabah kami yang bernama :', $first->rendered_html);
         $this->assertStringContainsString('Jane Customer', $first->rendered_html);
         $this->assertStringContainsString('Rp 250.000.000', $first->rendered_html);

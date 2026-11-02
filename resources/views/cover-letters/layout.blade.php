@@ -184,6 +184,12 @@ ul.bullets li {
   font-weight: 700;
 }
 
+.signature .system-generated {
+  margin-top: 4mm;
+  font-size: 9.5pt;
+  font-style: italic;
+}
+
 .footer {
   position: absolute;
   left: var(--page-pad-x);
@@ -285,6 +291,7 @@ ul.bullets li {
     <div class="closing signature">
       <p>Hormat Kami,<br>
       <span class="company">PT BPR DP TASPEN</span></p>
+      <p class="system-generated">Dokumen ini diterbitkan secara otomatis oleh sistem.</p>
     </div>
 
     <footer class="footer">
