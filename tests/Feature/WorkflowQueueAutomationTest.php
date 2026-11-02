@@ -193,7 +193,7 @@ class WorkflowQueueAutomationTest extends TestCase
 
         Livewire::actingAs($maker)
             ->test(EditInsuranceReceivable::class, ['record' => $returned->id])
-            ->set('data.cif_no', 'CIF-REVISED')
+            ->set('data.date_of_death', '2026-01-15')
             ->call('save')
             ->assertHasNoFormErrors();
 
@@ -220,7 +220,7 @@ class WorkflowQueueAutomationTest extends TestCase
 
         Livewire::actingAs($maker)
             ->test(EditInsuranceReceivable::class, ['record' => $returned->id])
-            ->set('data.cif_no', 'CIF-REVISED')
+            ->set('data.date_of_death', '2026-01-15')
             ->call('save')
             ->assertHasNoFormErrors();
 

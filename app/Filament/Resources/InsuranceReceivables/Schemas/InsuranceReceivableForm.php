@@ -28,9 +28,6 @@ class InsuranceReceivableForm
                                 : null)
                             ->required()
                             ->maxLength(255),
-                        TextInput::make('cif_no')
-                            ->label('CIF')
-                            ->maxLength(255),
                         DatePicker::make('date_of_death')
                             ->label('Date of death')
                             ->required(),
@@ -67,6 +64,10 @@ class InsuranceReceivableForm
                             ->dehydrated(false),
                         TextInput::make('alt_number')
                             ->label('Alt number')
+                            ->disabled()
+                            ->dehydrated(false),
+                        TextInput::make('cif_no')
+                            ->label('CIF')
                             ->disabled()
                             ->dehydrated(false),
                         TextInput::make('cif_no_alt')
