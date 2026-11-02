@@ -110,7 +110,7 @@ class ReceivablePaymentTest extends TestCase
     public function test_maker_debtor_saving_submit_reinquires_and_stores_snapshot(): void
     {
         Http::fake([
-            'http://core.test/saving/inq/balance*' => Http::response($this->balanceResponse('7500.00')),
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => Http::response($this->balanceResponse('7500.00')),
         ]);
         $maker = $this->userWithRole('accounting_maker', '000');
         $receivable = $this->receivable([
@@ -174,7 +174,7 @@ class ReceivablePaymentTest extends TestCase
     public function test_debtor_saving_validation_failure_on_approval_keeps_approval_pending_and_skips_gl(): void
     {
         Http::fake([
-            'http://core.test/saving/inq/balance*' => Http::sequence()
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => Http::sequence()
                 ->push($this->balanceResponse('7500.00'))
                 ->push($this->balanceResponse('7500.00', documentStatus: 'Dormant')),
             'http://core.test/trx/transfer/gl-to-gl' => Http::response([
@@ -204,7 +204,7 @@ class ReceivablePaymentTest extends TestCase
     public function test_debtor_saving_account_changed_after_submission_is_not_debited(): void
     {
         Http::fake([
-            'http://core.test/saving/inq/balance*' => Http::response($this->balanceResponse('7500.00')),
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => Http::response($this->balanceResponse('7500.00')),
             'http://core.test/trx/transfer/gl-to-gl' => Http::response(['responseCode' => '00']),
         ]);
         $maker = $this->userWithRole('accounting_maker', '000');

@@ -51,61 +51,14 @@ class CoreBankingClient
      */
     public function inquireBalance(string $account, ?Model $related = null, ?User $requestedBy = null): array
     {
-        $endpoint = '/saving/inq/balance';
-        $query = ['accountNumber' => $account];
-        $headers = ['Accept' => 'application/json'];
-        $status = null;
-        $responseBody = null;
-        $responseCode = null;
-        $description = null;
-        $data = [];
-        $errorMessage = null;
-        $responseBodyForLog = [];
+        $account = trim($account);
 
-        try {
-            $response = Http::withHeaders($headers)->get($this->url($endpoint), $query);
-
-            $status = $response->status();
-            $responseBody = $response->body();
-            $decoded = $this->decodeResponse($responseBody);
-            $responseBodyForLog = $this->responseBodyForLog($responseBody);
-            $responseCode = isset($decoded['responseCode']) ? (string) $decoded['responseCode'] : null;
-            $description = isset($decoded['description']) ? (string) $decoded['description'] : null;
-            $data = is_array($decoded['data'] ?? null) ? $decoded['data'] : [];
-        } catch (Throwable $exception) {
-            $errorMessage = $exception->getMessage();
-        }
-
-        $ok = $responseCode === '00' && $errorMessage === null;
-
-        $log = ApiIntegrationLog::query()->create([
-            'service_name' => 'core_banking',
-            'endpoint' => $endpoint,
-            'method' => 'GET',
-            'request_headers' => $headers,
-            'request_body' => $query,
-            'response_status' => $status,
-            'response_body' => $responseBodyForLog,
-            'response_code' => $responseCode,
-            'response_description' => $description,
-            'is_success' => $ok,
-            'error_message' => $errorMessage,
-            'related_type' => $related?->getMorphClass(),
-            'related_id' => $related?->getKey(),
-            'requested_by' => $requestedBy?->id,
-            'requested_at' => now(),
-        ]);
-
-        return [
-            'ok' => $ok,
-            'status' => $status,
-            'response_code' => $responseCode,
-            'description' => $description,
-            'data' => $data,
-            'raw_body' => $responseBody,
-            'log_id' => $log->id,
-            'error_message' => $errorMessage,
-        ];
+        return $this->post(
+            endpoint: '/saving/account/balanceByAccNoOrAltNo',
+            payload: [preg_match('/^\d{10}$/', $account) === 1 ? 'altNumber' : 'accountNumber' => $account],
+            related: $related,
+            requestedBy: $requestedBy,
+        );
     }
 
     /**

@@ -557,9 +557,10 @@ class InsuranceReceivableApprovalWorkflowTest extends TestCase
                 'tgl_pencairan' => ['date' => '2013-03-18 00:00:00.000000'],
                 'pejabatkredit' => null,
             ]]]),
-            'http://core.test/saving/inq/balance*' => fn ($request) => Http::response(['responseCode' => '00', 'data' => [
-                'accountNumber' => $request['accountNumber'],
-                'customerName' => $request['accountNumber'] === '001000OPER' ? 'OPER 001' : 'AGF 001',
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => fn ($request) => Http::response(['responseCode' => '00', 'data' => [
+                'accountNumber' => $request['accountNumber'] ?? '1000010000001234',
+                'alternateNumber' => $request['altNumber'] ?? null,
+                'customerName' => ($request['accountNumber'] ?? null) === '001000OPER' ? 'OPER 001' : 'AGF 001',
                 'documentStatus' => $savingStatus,
                 'currency' => 'IDR',
             ]]),

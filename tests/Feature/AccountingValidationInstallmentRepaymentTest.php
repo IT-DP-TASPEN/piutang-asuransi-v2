@@ -101,7 +101,7 @@ class AccountingValidationInstallmentRepaymentTest extends TestCase
                     'installmentAmount' => '1500.00',
                     'nextDueDate' => '20260615',
                 ])),
-            'http://core.test/saving/inq/balance*' => Http::response($this->balanceResponse('2000.00')),
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => Http::response($this->balanceResponse('2000.00')),
             'http://core.test/loan/repayment/' => Http::response($this->successResponse()),
             'http://contract.test/api/v1/loans/*/contractual*' => Http::response($this->contractResponse('9500')),
         ]);
@@ -211,7 +211,7 @@ class AccountingValidationInstallmentRepaymentTest extends TestCase
                     'loanOutStanding' => '10000.00',
                     'nextDueDate' => '20260615',
                 ])),
-            'http://core.test/saving/inq/balance*' => Http::response($this->balanceResponse('2000.00')),
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => Http::response($this->balanceResponse('2000.00')),
             'http://core.test/loan/repayment/' => Http::response($this->successResponse()),
         ]);
 
@@ -279,7 +279,7 @@ class AccountingValidationInstallmentRepaymentTest extends TestCase
                 'loanOutStanding' => '10000.00',
                 'nextDueDate' => '20260615',
             ])),
-            'http://core.test/saving/inq/balance*' => Http::response($this->balanceResponse('2000.00')),
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => Http::response($this->balanceResponse('2000.00')),
             'http://core.test/loan/repayment/' => fn () => throw new ConnectionException('Connection timed out.'),
         ]);
 

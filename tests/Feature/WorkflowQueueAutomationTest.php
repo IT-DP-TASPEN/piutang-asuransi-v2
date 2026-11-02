@@ -369,10 +369,10 @@ class WorkflowQueueAutomationTest extends TestCase
                     'loanOutStanding' => '230929055.00',
                 ],
             ]),
-            'http://core.test/saving/inq/balance*' => Http::response([
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => Http::response([
                 'responseCode' => '00',
                 'description' => 'Success',
-                'data' => ['availableBalance' => '230929055.00'],
+                'data' => ['availableBalance' => '230929055.00', 'documentStatus' => 'Active'],
             ]),
             'http://core.test/trx/transfer/gl-to-gl' => Http::response([
                 'responseCode' => '00',

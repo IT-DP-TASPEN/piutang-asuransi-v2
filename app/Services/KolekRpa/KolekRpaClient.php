@@ -63,7 +63,7 @@ class KolekRpaClient
         if (! $inquiry['ok']) {
             $this->fail("Saving account {$savingAccount} inquiry failed: ".($inquiry['description'] ?: $inquiry['error_message'] ?: 'no response').'.');
         }
-        if (($saving['accountNumber'] ?? null) !== $savingAccount
+        if (! in_array($savingAccount, [$saving['accountNumber'] ?? null, $saving['alternateNumber'] ?? null], true)
             || trim((string) ($saving['customerName'] ?? '')) === ''
             || trim((string) ($saving['documentStatus'] ?? '')) === ''
             || trim((string) ($saving['currency'] ?? '')) === '') {

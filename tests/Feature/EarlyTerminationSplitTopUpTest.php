@@ -63,7 +63,7 @@ class EarlyTerminationSplitTopUpTest extends TestCase
             'http://core.test/inquiry/detail/loan' => Http::sequence()
                 ->push($this->loanResponse('100.00'))
                 ->push($this->loanResponse('100.00')),
-            'http://core.test/saving/inq/balance*' => Http::sequence()
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => Http::sequence()
                 ->push($this->balanceResponse('50.00'))
                 ->push($this->balanceResponse('150.00')),
             'http://core.test/trx/transfer/gl-to-gl' => Http::sequence()
@@ -110,7 +110,7 @@ class EarlyTerminationSplitTopUpTest extends TestCase
         ]);
         Http::fake([
             'http://core.test/inquiry/detail/loan' => Http::response($this->loanResponse('100.00')),
-            'http://core.test/saving/inq/balance*' => Http::sequence()
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => Http::sequence()
                 ->push($this->balanceResponse('500.00'))
                 ->push($this->balanceResponse('600.00')),
             'http://core.test/trx/transfer/gl-to-gl' => Http::response($this->successResponse('OK')),
@@ -182,7 +182,7 @@ class EarlyTerminationSplitTopUpTest extends TestCase
             'http://core.test/inquiry/detail/loan' => Http::sequence()
                 ->push($this->loanResponse('1000.00'))
                 ->push($this->loanResponse('1100.00')),
-            'http://core.test/saving/inq/balance*' => Http::response($this->balanceResponse('1000.00')),
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => Http::response($this->balanceResponse('1000.00')),
             'http://core.test/trx/transfer/gl-to-gl' => Http::response($this->successResponse('OK')),
             'http://core.test/loan/earlytermination/' => Http::response($this->earlyTerminationSuccess()),
         ]);
@@ -209,7 +209,7 @@ class EarlyTerminationSplitTopUpTest extends TestCase
         ]);
         Http::fake([
             'http://core.test/inquiry/detail/loan' => Http::response($this->loanResponse('100.00')),
-            'http://core.test/saving/inq/balance*' => Http::sequence()
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => Http::sequence()
                 ->push($this->balanceResponse('0'))
                 ->push($this->balanceResponse('99.99')),
             'http://core.test/trx/transfer/gl-to-gl' => Http::response($this->successResponse('OK')),
@@ -239,7 +239,7 @@ class EarlyTerminationSplitTopUpTest extends TestCase
         ]);
         Http::fake([
             'http://core.test/inquiry/detail/loan' => Http::response($this->loanResponse('1000.00')),
-            'http://core.test/saving/inq/balance*' => Http::response($this->balanceResponse('1000.00')),
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => Http::response($this->balanceResponse('1000.00')),
         ]);
 
         $result = app(ExecuteEarlyTerminationWithRepaymentTopUpAction::class)
@@ -308,6 +308,7 @@ class EarlyTerminationSplitTopUpTest extends TestCase
             'data' => [
                 'accountNumber' => '001000OPER',
                 'availableBalance' => $available,
+                'documentStatus' => 'Active',
             ],
         ];
     }

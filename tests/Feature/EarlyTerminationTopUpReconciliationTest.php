@@ -60,7 +60,7 @@ class EarlyTerminationTopUpReconciliationTest extends TestCase
                 return Http::response($this->loanResponse());
             }
 
-            if (str_contains($request->url(), '/saving/inq/balance')) {
+            if (str_contains($request->url(), '/saving/account/balanceByAccNoOrAltNo')) {
                 return Http::response($this->balanceResponse('500.00'));
             }
 
@@ -130,7 +130,7 @@ class EarlyTerminationTopUpReconciliationTest extends TestCase
 
         Http::fake([
             'http://core.test/inquiry/detail/loan' => Http::response($this->loanResponse()),
-            'http://core.test/saving/inq/balance*' => Http::response($this->balanceResponse('500.00')),
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => Http::response($this->balanceResponse('500.00')),
             'http://core.test/loan/earlytermination/' => Http::response($this->earlyTerminationSuccess()),
         ]);
 
@@ -166,7 +166,7 @@ class EarlyTerminationTopUpReconciliationTest extends TestCase
                 return Http::response($this->loanResponse());
             }
 
-            if (str_contains($request->url(), '/saving/inq/balance')) {
+            if (str_contains($request->url(), '/saving/account/balanceByAccNoOrAltNo')) {
                 return Http::response($this->balanceResponse('500.00'));
             }
 
@@ -232,7 +232,7 @@ class EarlyTerminationTopUpReconciliationTest extends TestCase
                 return Http::response($this->loanResponse());
             }
 
-            if (str_contains($request->url(), '/saving/inq/balance')) {
+            if (str_contains($request->url(), '/saving/account/balanceByAccNoOrAltNo')) {
                 return Http::response($this->balanceResponse('500.00'));
             }
 
@@ -310,6 +310,7 @@ class EarlyTerminationTopUpReconciliationTest extends TestCase
             'data' => [
                 'accountNumber' => '001000OPER',
                 'availableBalance' => $available,
+                'documentStatus' => 'Active',
             ],
         ];
     }

@@ -60,8 +60,8 @@ class EarlyTerminationRepaymentPreflightTest extends TestCase
         $user = $this->accountingApprover();
         $apiLog = ApiIntegrationLog::query()->create([
             'service_name' => 'core_banking',
-            'endpoint' => '/saving/inq/balance',
-            'method' => 'GET',
+            'endpoint' => '/saving/account/balanceByAccNoOrAltNo',
+            'method' => 'POST',
             'is_success' => true,
             'requested_by' => $user->id,
         ]);
@@ -140,7 +140,7 @@ class EarlyTerminationRepaymentPreflightTest extends TestCase
         $receivable = $this->receivable();
         $user = $this->accountingApprover();
         Http::fake([
-            'http://core.test/saving/inq/balance*' => Http::sequence()
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => Http::sequence()
                 ->push($this->balanceResponse('48271.64'))
                 ->push(['responseCode' => '99', 'description' => 'Unavailable', 'data' => []], 503),
         ]);
@@ -159,17 +159,18 @@ class EarlyTerminationRepaymentPreflightTest extends TestCase
         $this->assertTrue($success['ok']);
         $this->assertFalse($failure['ok']);
         $this->assertSame('48271.64', $success['data']['availableBalance']);
-        $this->assertSame(2, ApiIntegrationLog::query()->where('endpoint', '/saving/inq/balance')->count());
+        $this->assertSame(2, ApiIntegrationLog::query()->where('endpoint', '/saving/account/balanceByAccNoOrAltNo')->count());
         $this->assertDatabaseHas('api_integration_logs', [
             'related_type' => InsuranceReceivable::class,
             'related_id' => $receivable->id,
-            'method' => 'GET',
+            'method' => 'POST',
             'response_code' => '99',
             'is_success' => false,
         ]);
-        Http::assertSent(fn (Request $request): bool => $request->method() === 'GET'
-            && $request->url() === 'http://core.test/saving/inq/balance?accountNumber=001000OPER'
-            && ! $request->hasHeader('Signature'));
+        Http::assertSent(fn (Request $request): bool => $request->method() === 'POST'
+            && $request->url() === 'http://core.test/saving/account/balanceByAccNoOrAltNo'
+            && $request->data() === ['accountNumber' => '001000OPER']
+            && $request->hasHeader('Signature'));
     }
 
     public function test_invalid_oper_accounts_block_automatic_early_termination_without_api_calls(): void
@@ -231,7 +232,7 @@ class EarlyTerminationRepaymentPreflightTest extends TestCase
         $receivable = $this->receivable();
         Http::fake([
             'http://core.test/inquiry/detail/loan' => Http::response($this->loanResponse()),
-            'http://core.test/saving/inq/balance*' => Http::response([
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => Http::response([
                 'responseCode' => '91',
                 'description' => 'Balance service unavailable',
                 'data' => [],
@@ -264,7 +265,7 @@ class EarlyTerminationRepaymentPreflightTest extends TestCase
         $receivable = $this->receivable();
         Http::fake([
             'http://core.test/inquiry/detail/loan' => Http::response($this->loanResponse()),
-            'http://core.test/saving/inq/balance*' => fn () => throw new ConnectionException('Connection timed out.'),
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => fn () => throw new ConnectionException('Connection timed out.'),
         ]);
 
         $result = app(ExecuteEarlyTerminationWithRepaymentTopUpAction::class)
@@ -288,10 +289,10 @@ class EarlyTerminationRepaymentPreflightTest extends TestCase
         $receivable = $this->receivable();
         Http::fake([
             'http://core.test/inquiry/detail/loan' => Http::response($this->loanResponse()),
-            'http://core.test/saving/inq/balance*' => Http::response([
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => Http::response([
                 'responseCode' => '00',
                 'description' => 'SUCCESS',
-                'data' => ['availableBalance' => 'not-a-number'],
+                'data' => ['availableBalance' => 'not-a-number', 'documentStatus' => 'Active'],
             ]),
         ]);
 
@@ -307,6 +308,19 @@ class EarlyTerminationRepaymentPreflightTest extends TestCase
         $this->assertDatabaseCount('early_termination_transactions', 0);
     }
 
+    public function test_ten_digit_saving_account_is_inquired_as_alt_number(): void
+    {
+        Http::fake(['http://core.test/saving/account/balanceByAccNoOrAltNo' => Http::response($this->balanceResponse('1.00'))]);
+
+        app(CoreBankingClient::class)->inquireBalance(' 0110103518 ');
+        app(CoreBankingClient::class)->inquireBalance('1000010000001061');
+        app(CoreBankingClient::class)->inquireBalance('001000OPER');
+
+        Http::assertSent(fn (Request $request): bool => $request->data() === ['altNumber' => '0110103518']);
+        Http::assertSent(fn (Request $request): bool => $request->data() === ['accountNumber' => '1000010000001061']);
+        Http::assertSent(fn (Request $request): bool => $request->data() === ['accountNumber' => '001000OPER']);
+    }
+
     public function test_existing_balance_does_not_reduce_piutang_asuransi_payload(): void
     {
         $receivable = $this->receivable(['loan_outstanding' => '1000.105']);
@@ -316,7 +330,7 @@ class EarlyTerminationRepaymentPreflightTest extends TestCase
             'http://core.test/inquiry/detail/loan' => Http::sequence()
                 ->push($loanResponse)
                 ->push($loanResponse),
-            'http://core.test/saving/inq/balance*' => Http::sequence()
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => Http::sequence()
                 ->push($this->balanceResponse('400.00'))
                 ->push($this->balanceResponse('1000.105')),
             'http://core.test/trx/transfer/gl-to-gl' => Http::response([
@@ -345,7 +359,7 @@ class EarlyTerminationRepaymentPreflightTest extends TestCase
         $this->assertSame(EarlyTerminationBalanceInquiry::STATUS_SUCCESS, $inquiry->status);
         $this->assertSame('400.00', $inquiry->available_balance);
         $this->assertSame('600.11', $inquiry->balance_shortfall_amount);
-        $this->assertSame(2, ApiIntegrationLog::query()->where('endpoint', '/saving/inq/balance')->count());
+        $this->assertSame(2, ApiIntegrationLog::query()->where('endpoint', '/saving/account/balanceByAccNoOrAltNo')->count());
         $this->assertSame("ETPIU{$receivable->id}001", $transaction->reference_number);
         $this->assertSame($transaction->reference_number, $transaction->receipt_number);
         $this->assertSame('PiutangAsuransi', $transaction->request_payload['trxType']);
@@ -367,7 +381,7 @@ class EarlyTerminationRepaymentPreflightTest extends TestCase
                 ->push($this->loanResponse('1000.00'))
                 ->push($this->loanResponse('1000.00'))
                 ->push($this->loanResponse('1000.00')),
-            'http://core.test/saving/inq/balance*' => Http::sequence()
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => Http::sequence()
                 ->push($this->balanceResponse('0'))
                 ->push($this->balanceResponse('0'))
                 ->push($this->balanceResponse('1000.00')),
@@ -423,7 +437,7 @@ class EarlyTerminationRepaymentPreflightTest extends TestCase
                 return Http::response($this->loanResponse('1000.00'));
             }
 
-            if (str_contains($request->url(), '/saving/inq/balance')) {
+            if (str_contains($request->url(), '/saving/account/balanceByAccNoOrAltNo')) {
                 return Http::response($this->balanceResponse('0'));
             }
 
@@ -472,7 +486,7 @@ class EarlyTerminationRepaymentPreflightTest extends TestCase
                 ->push($this->loanResponse('1000.00'))
                 ->push($this->loanResponse('1000.00'))
                 ->push($this->loanResponse('1000.00')),
-            'http://core.test/saving/inq/balance*' => Http::sequence()
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => Http::sequence()
                 ->push($this->balanceResponse('0'))
                 ->push($this->balanceResponse('1000.00'))
                 ->push($this->balanceResponse('1000.00'))
@@ -496,7 +510,7 @@ class EarlyTerminationRepaymentPreflightTest extends TestCase
         $this->assertSame(EarlyTerminationTransaction::STATUS_SUCCESS, $second?->status);
         $this->assertDatabaseCount('gl_to_gl_transactions', 1);
         $this->assertDatabaseCount('early_termination_balance_inquiries', 4);
-        $this->assertSame(4, ApiIntegrationLog::query()->where('endpoint', '/saving/inq/balance')->count());
+        $this->assertSame(4, ApiIntegrationLog::query()->where('endpoint', '/saving/account/balanceByAccNoOrAltNo')->count());
         $this->assertSame(1, ApiIntegrationLog::query()->where('endpoint', '/trx/transfer/gl-to-gl')->count());
     }
 
@@ -505,8 +519,8 @@ class EarlyTerminationRepaymentPreflightTest extends TestCase
         $receivable = $this->receivable();
         ApiIntegrationLog::query()->create([
             'service_name' => 'core_banking',
-            'endpoint' => '/saving/inq/balance',
-            'method' => 'GET',
+            'endpoint' => '/saving/account/balanceByAccNoOrAltNo',
+            'method' => 'POST',
             'response_body' => ['data' => ['availableBalance' => '999999.00']],
             'response_code' => '00',
             'response_description' => 'OLD LOG',
@@ -743,9 +757,10 @@ class EarlyTerminationRepaymentPreflightTest extends TestCase
             'responseCode' => '00',
             'description' => 'SUCCESS',
             'data' => [
-                'account' => '001000OPER',
+                'accountNumber' => '001000OPER',
                 'availableBalance' => $availableBalance,
                 'currency' => 'IDR',
+                'documentStatus' => 'Active',
             ],
         ];
     }

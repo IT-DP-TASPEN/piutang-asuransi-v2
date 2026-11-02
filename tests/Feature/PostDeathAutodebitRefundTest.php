@@ -150,7 +150,7 @@ class PostDeathAutodebitRefundTest extends TestCase
             'http://core.test/inquiry/detail/loan' => Http::sequence()
                 ->push($loan)
                 ->whenEmpty(Http::response($afterRepayment)),
-            'http://core.test/saving/inq/balance*' => Http::response([
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => Http::response([
                 'responseCode' => '00',
                 'data' => ['accountNumber' => '001000OPER', 'documentStatus' => 'Active', 'availableBalance' => '2000.00', 'ledgerBalance' => '2000.00'],
             ]),
