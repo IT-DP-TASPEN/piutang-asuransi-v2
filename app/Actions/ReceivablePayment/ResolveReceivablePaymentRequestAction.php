@@ -4,13 +4,12 @@ namespace App\Actions\ReceivablePayment;
 
 use App\Models\ApprovalRequest;
 use App\Models\GlToGlTransaction;
-use App\Models\InsuranceReceivable;
 use App\Models\ReceivablePaymentRequest;
 use App\Models\User;
 use App\Services\Approval\ApprovalService;
+use App\Support\CoreOutcomeResolution;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Throwable;
 
@@ -44,11 +43,7 @@ class ResolveReceivablePaymentRequestAction
             throw ValidationException::withMessages(['notes' => 'Resolution notes are required.']);
         }
 
-        if (! str_starts_with($capturePath, self::CAPTURE_DIRECTORY.'/')
-            || str_contains($capturePath, '..')
-            || ! Storage::disk(InsuranceReceivable::DOCUMENT_DISK)->exists($capturePath)) {
-            throw ValidationException::withMessages(['capture' => 'Upload the Core transaction capture as evidence.']);
-        }
+        CoreOutcomeResolution::assertCapture($capturePath, self::CAPTURE_DIRECTORY);
 
         $approvalRequest = $request->approvalRequest;
 
@@ -125,14 +120,8 @@ class ResolveReceivablePaymentRequestAction
                 ]);
             }
 
-            // Core may still be processing an ambiguous answer (e.g. 07); an empty Core check is only trustworthy after it settles.
-            if ($outcome === GlToGlTransaction::RESOLUTION_OUTCOME_NOT_POSTED
-                && $gl->created_at?->gt(now()->subMinutes(ReceivablePaymentRequest::STALE_PROCESSING_MINUTES)) !== false) {
-                throw ValidationException::withMessages([
-                    'outcome' => 'Core may still post this GL-to-GL. Check Core again after '
-                        .$gl->created_at?->addMinutes(ReceivablePaymentRequest::STALE_PROCESSING_MINUTES)->format('H:i')
-                        .' before resolving it as not posted.',
-                ]);
+            if ($outcome === GlToGlTransaction::RESOLUTION_OUTCOME_NOT_POSTED) {
+                CoreOutcomeResolution::assertSettled($gl->created_at, 'GL-to-GL');
             }
 
             $posted = $outcome === GlToGlTransaction::RESOLUTION_OUTCOME_POSTED;
@@ -141,10 +130,7 @@ class ResolveReceivablePaymentRequestAction
                 'resolution_status' => GlToGlTransaction::RESOLUTION_STATUS_RESOLVED_MANUALLY,
                 'resolution_outcome' => $outcome,
                 'resolution_reason' => 'Manual Core outcome reconciliation with Core transaction capture.',
-                'resolution_payload' => [
-                    'capture_disk' => InsuranceReceivable::DOCUMENT_DISK,
-                    'capture_path' => $capturePath,
-                ],
+                'resolution_payload' => CoreOutcomeResolution::capturePayload($capturePath),
                 'resolution_notes' => $notes,
                 'resolved_by' => $user->id,
                 'resolved_at' => now(),

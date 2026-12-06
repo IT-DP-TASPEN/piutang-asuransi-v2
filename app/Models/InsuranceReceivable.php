@@ -285,10 +285,13 @@ class InsuranceReceivable extends Model
                 self::WORKFLOW_STATUS_DRAFT,
                 self::WORKFLOW_STATUS_RETURNED_TO_BRANCH_MAKER,
             ], true)
-            && in_array($this->system_status, [
+            && (in_array($this->system_status, [
                 self::SYSTEM_STATUS_INQUIRY_FAILED,
                 self::SYSTEM_STATUS_REINQUIRY_REQUIRED,
-            ], true);
+            ], true)
+                // D6: inquiry completed but the automatic submission failed, so nothing is waiting for approval.
+                || ($this->system_status === self::SYSTEM_STATUS_INQUIRY_COMPLETED
+                    && ! $this->approvalRequests()->where('status', ApprovalRequest::STATUS_SUBMITTED)->exists()));
     }
 
     public function canCancelFailedInquiry(): bool
@@ -330,12 +333,32 @@ class InsuranceReceivable extends Model
         }
 
         return $this->glToGlTransactions()
-            ->whereIn('purpose', [
-                GlToGlTransaction::PURPOSE_EARLY_TERMINATION_FLAT_SPREAD_TOP_UP,
-                GlToGlTransaction::PURPOSE_EARLY_TERMINATION_CONTRACT_TOP_UP,
-            ])
+            ->whereIn('purpose', self::reconcilableGlPurposes())
             ->where('resolution_status', GlToGlTransaction::RESOLUTION_STATUS_RECONCILIATION_REQUIRED)
             ->exists();
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function reconcilableGlPurposes(): array
+    {
+        return [
+            GlToGlTransaction::PURPOSE_EARLY_TERMINATION_FLAT_SPREAD_TOP_UP,
+            GlToGlTransaction::PURPOSE_EARLY_TERMINATION_CONTRACT_TOP_UP,
+            GlToGlTransaction::PURPOSE_POST_DEATH_AUTODEBIT_REFUND,
+        ];
+    }
+
+    /**
+     * Any post-death refund attempt not proven to have failed in Core (pending, unknown, posted) pins Accounting Validation.
+     */
+    public function postDeathRefundMayHavePosted(): bool
+    {
+        return $this->glToGlTransactions()
+            ->where('purpose', GlToGlTransaction::PURPOSE_POST_DEATH_AUTODEBIT_REFUND)
+            ->get()
+            ->contains(fn (GlToGlTransaction $transaction): bool => ! $transaction->canRetry());
     }
 
     public function canRetryInstallmentRepayment(): bool

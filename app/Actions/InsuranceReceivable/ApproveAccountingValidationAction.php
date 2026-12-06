@@ -6,6 +6,7 @@ use App\Models\ApprovalRequest;
 use App\Models\InsuranceReceivable;
 use App\Models\User;
 use App\Services\Approval\ApprovalService;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
 
 class ApproveAccountingValidationAction
@@ -34,16 +35,45 @@ class ApproveAccountingValidationAction
         $this->assertAccountingRequest($request);
         $this->assertCanActOnApproval($request, $user);
 
-        $businessDate = now('Asia/Jakarta')->toDateString();
+        return self::whileLocked($insuranceReceivable, function () use ($insuranceReceivable, $request, $user, $notes): InsuranceReceivable {
+            $businessDate = now('Asia/Jakarta')->toDateString();
 
-        $receivable = $this->repaymentAction->handle($insuranceReceivable, $user);
-        $this->postDeathRefundAction->handle(
-            $this->contractOutstandingAction->handle($receivable, $user, $businessDate),
-            $user,
-        );
-        $this->approvalService->approveCurrentStep($request->refresh(), $user, $notes);
+            $receivable = $this->repaymentAction->handle($insuranceReceivable, $user);
+            $this->postDeathRefundAction->handle(
+                $this->contractOutstandingAction->handle($receivable, $user, $businessDate),
+                $user,
+            );
+            $this->approvalService->approveCurrentStep($request->refresh(), $user, $notes);
 
-        return $insuranceReceivable->refresh();
+            return $insuranceReceivable->refresh();
+        });
+    }
+
+    /**
+     * One Accounting Validation money run (repayment, refund, resolve) per receivable at a time. Reject and return take
+     * the same lock, so they cannot land while a repayment or refund is on its way to Core.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $callback
+     * @return T
+     */
+    public static function whileLocked(InsuranceReceivable $receivable, callable $callback): mixed
+    {
+        // ponytail: TTL outlives one run (Core calls time out at 30s each); a crashed run blocks reject/return until it expires.
+        $lock = Cache::lock("insurance-receivable:{$receivable->getKey()}:accounting-validation", 300);
+
+        if (! $lock->get()) {
+            throw ValidationException::withMessages([
+                'approval' => 'Accounting Validation is being processed for this receivable. Try again when it finishes.',
+            ]);
+        }
+
+        try {
+            return $callback();
+        } finally {
+            $lock->release();
+        }
     }
 
     private function assertAccountingRequest(ApprovalRequest $request): void

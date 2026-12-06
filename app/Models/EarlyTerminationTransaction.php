@@ -50,6 +50,12 @@ class EarlyTerminationTransaction extends Model
 
     public const RESOLUTION_OUTCOME_STILL_UNKNOWN = 'still_unknown';
 
+    public function awaitsReconciliation(): bool
+    {
+        return $this->status !== self::STATUS_SUCCESS
+            && $this->resolution_status === self::RESOLUTION_STATUS_RECONCILIATION_REQUIRED;
+    }
+
     public function canRetry(): bool
     {
         if ($this->status !== self::STATUS_FAILED) {

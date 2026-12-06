@@ -5,12 +5,13 @@ namespace App\Actions\InsuranceReceivable;
 use App\Jobs\RunKolekRpaJob;
 use App\Models\ApiIntegrationLog;
 use App\Models\ApprovalRequest;
-use App\Models\ApprovalStep;
 use App\Models\EarlyTerminationTransaction;
 use App\Models\InsuranceReceivable;
 use App\Models\User;
+use App\Services\Approval\ApprovalService;
 use App\Services\CoreBanking\CoreBankingClient;
 use App\Services\InsuranceReceivable\InsuranceReceivableStageLogger;
+use App\Support\CoreOutcomeResolution;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -20,9 +21,10 @@ class ResolveEarlyTerminationManuallyAction
     public function __construct(
         private readonly InsuranceReceivableStageLogger $stageLogger,
         private readonly CoreBankingClient $coreBankingClient,
+        private readonly ApprovalService $approvalService,
     ) {}
 
-    public function handle(InsuranceReceivable $insuranceReceivable, User $user, ?string $notes = null): InsuranceReceivable
+    public function handle(InsuranceReceivable $insuranceReceivable, User $user, ?string $notes = null, ?string $capturePath = null): InsuranceReceivable
     {
         if ($insuranceReceivable->isLegacyOrigin()) {
             throw ValidationException::withMessages([
@@ -57,12 +59,17 @@ class ResolveEarlyTerminationManuallyAction
             $manualApprovalRequestId = $eligibility['manual_approval_request_id'];
             $latestAttempt = $eligible->earlyTerminationTransactions()->latest('id')->first();
 
-            if ($latestAttempt instanceof EarlyTerminationTransaction
-                && $latestAttempt->status === EarlyTerminationTransaction::STATUS_UNKNOWN_TIMEOUT
-                && trim((string) $notes) === '') {
+            // Loan closure (77) does not prove which attempt posted: an ambiguous attempt needs the Core capture too (D2).
+            $ambiguous = $latestAttempt instanceof EarlyTerminationTransaction && $latestAttempt->awaitsReconciliation();
+
+            if ($ambiguous && trim((string) $notes) === '') {
                 throw ValidationException::withMessages([
                     'notes' => 'Resolution notes are required for unknown Early Termination reconciliation.',
                 ]);
+            }
+
+            if ($ambiguous) {
+                CoreOutcomeResolution::assertCapture($capturePath, ResolveEarlyTerminationNotPostedAction::CAPTURE_DIRECTORY);
             }
 
             $loanAccountNumber = trim((string) $eligible->loan_account_number);
@@ -89,6 +96,8 @@ class ResolveEarlyTerminationManuallyAction
                 $result,
                 $apiLog,
                 $manualApprovalRequestId,
+                $ambiguous,
+                $capturePath,
             ): InsuranceReceivable {
                 $locked = InsuranceReceivable::query()
                     ->whereKey($insuranceReceivable->getKey())
@@ -116,17 +125,7 @@ class ResolveEarlyTerminationManuallyAction
                     : $this->makerSubmittedNotes($manualApprovalRequestId);
 
                 if ($manualApprovalRequestId !== null) {
-                    $this->completeManualVerificationApproval(
-                        approvalRequestId: $manualApprovalRequestId,
-                        actor: $user,
-                        notes: $notes,
-                        metadata: [
-                            'api_integration_log_id' => $apiLog?->id,
-                            'verification_response_code' => $result['response_code'],
-                            'verification_response_description' => $result['description'],
-                            'loan_account_number' => $loanAccountNumber,
-                        ],
-                    );
+                    $this->approvalService->approveCurrentStep(ApprovalRequest::query()->findOrFail($manualApprovalRequestId), $user, $notes);
                 }
 
                 $locked->forceFill([
@@ -154,6 +153,7 @@ class ResolveEarlyTerminationManuallyAction
                             'verification_response_description' => $result['description'],
                             'api_integration_log_id' => $apiLog?->id,
                             'loan_account_number' => $loanAccountNumber,
+                            ...($ambiguous ? CoreOutcomeResolution::capturePayload((string) $capturePath) : []),
                         ],
                         'resolution_notes' => $notes,
                         'resolved_by' => $user->id,
@@ -224,6 +224,13 @@ class ResolveEarlyTerminationManuallyAction
                     'approval' => 'Active manual Early Termination verification approval request not found.',
                 ]);
             }
+
+            // Maker-checker before the Core check (D4): the maker who confirmed the manual ET cannot verify it.
+            if (! $this->approvalService->canActOnCurrentStep(ApprovalRequest::query()->findOrFail($manualApprovalRequestId), $user)) {
+                throw ValidationException::withMessages([
+                    'approval' => 'You cannot act on this manual Early Termination verification step.',
+                ]);
+            }
         }
 
         return ['manual_approval_request_id' => $manualApprovalRequestId];
@@ -252,85 +259,6 @@ class ResolveEarlyTerminationManuallyAction
             ->value('id');
 
         return $id === null ? null : (int) $id;
-    }
-
-    /**
-     * @param  array<string, mixed>  $metadata
-     */
-    private function completeManualVerificationApproval(
-        int $approvalRequestId,
-        User $actor,
-        ?string $notes,
-        array $metadata,
-    ): void {
-        $request = ApprovalRequest::query()
-            ->whereKey($approvalRequestId)
-            ->where('workflow_code', ApprovalRequest::WORKFLOW_MANUAL_EARLY_TERMINATION_VERIFICATION)
-            ->where('status', ApprovalRequest::STATUS_SUBMITTED)
-            ->lockForUpdate()
-            ->first();
-
-        if (! $request instanceof ApprovalRequest) {
-            throw ValidationException::withMessages([
-                'approval' => 'Active manual Early Termination verification approval request not found.',
-            ]);
-        }
-
-        $step = $request->steps()
-            ->where('status', ApprovalStep::STATUS_PENDING)
-            ->orderBy('step_order')
-            ->lockForUpdate()
-            ->first();
-
-        if (! $step instanceof ApprovalStep) {
-            throw ValidationException::withMessages([
-                'approval' => 'No pending manual Early Termination verification step found.',
-            ]);
-        }
-
-        if (! $actor->hasRole('super_admin')) {
-            if ($step->assigned_user_id !== null && $step->assigned_user_id !== $actor->id) {
-                throw ValidationException::withMessages([
-                    'approval' => 'Approval step is assigned to another user.',
-                ]);
-            }
-
-            if ($step->role_name !== null && ! $actor->hasRole($step->role_name)) {
-                throw ValidationException::withMessages([
-                    'approval' => "Approval step requires role {$step->role_name}.",
-                ]);
-            }
-        }
-
-        $step->forceFill([
-            'status' => ApprovalStep::STATUS_APPROVED,
-            'acted_by' => $actor->id,
-            'acted_at' => now(),
-            'notes' => $notes,
-        ])->save();
-
-        $request->logs()->create([
-            'actor_id' => $actor->id,
-            'action' => 'approved_step',
-            'notes' => $notes,
-            'metadata' => [
-                'step_id' => $step->id,
-                'step_order' => $step->step_order,
-                ...$metadata,
-            ],
-        ]);
-
-        $request->forceFill([
-            'status' => ApprovalRequest::STATUS_APPROVED,
-            'final_approved_at' => now(),
-        ])->save();
-
-        $request->logs()->create([
-            'actor_id' => $actor->id,
-            'action' => 'approved',
-            'notes' => $notes,
-            'metadata' => $metadata,
-        ]);
     }
 
     private function makerSubmittedNotes(int $approvalRequestId): ?string

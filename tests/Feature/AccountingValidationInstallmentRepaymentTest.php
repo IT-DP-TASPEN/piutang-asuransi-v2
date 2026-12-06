@@ -21,6 +21,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
@@ -259,10 +260,16 @@ class AccountingValidationInstallmentRepaymentTest extends TestCase
             'http://contract.test/api/v1/loans/*/contractual*' => Http::response($this->contractResponse('9900')),
         ]);
 
-        $result = app(ResolveInstallmentRepaymentAction::class)->handle($receivable, $approver);
+        Storage::fake(InsuranceReceivable::DOCUMENT_DISK);
+        Storage::disk(InsuranceReceivable::DOCUMENT_DISK)->put('installment-repayment-resolutions/capture.png', 'core capture');
+
+        $result = app(ResolveInstallmentRepaymentAction::class)->handle(
+            $receivable, $approver, 'Repaid manually in Core.', InsuranceReceivableInstallmentRepayment::RESOLUTION_OUTCOME_POSTED, 'installment-repayment-resolutions/capture.png', 'J-MANUAL',
+        );
 
         $this->assertSame(InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED, $result->workflow_status);
         $this->assertSame(InsuranceReceivableInstallmentRepayment::STATUS_RESOLVED_MANUALLY, $repayment->refresh()->status);
+        $this->assertSame('J-MANUAL', $repayment->attempts()->sole()->journal_id, 'A repayment done by hand in Core is recorded as its own attempt.');
         $this->assertSame('9900.00', $result->receivable_amount);
         $this->assertSame(ApprovalRequest::STATUS_APPROVED, ApprovalRequest::query()
             ->where('workflow_code', ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION)
@@ -400,7 +407,7 @@ class AccountingValidationInstallmentRepaymentTest extends TestCase
         return [
             'responseCode' => '00',
             'description' => 'SUCCESS',
-            'data' => ['posted' => true],
+            'data' => ['posted' => true, 'journalId' => 'J-REPAY'],
         ];
     }
 }

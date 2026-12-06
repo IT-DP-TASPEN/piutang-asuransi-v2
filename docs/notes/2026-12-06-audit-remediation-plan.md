@@ -1,6 +1,6 @@
 # Rencana Perbaikan — Audit End-to-End 2026-12-06
 
-Status: **Fase 1 selesai** (branch `fix/audit-phase-1-receivable-payment`, belum di-commit). Fase 2–3 belum dikerjakan.
+Status: **Fase 1 selesai** (branch `fix/audit-phase-1-receivable-payment`, commit `d4f2980`). **Fase 2 selesai** (branch `fix/audit-phase-2-accounting-validation`, belum di-commit). Fase 3 belum dikerjakan.
 
 ## 1. Ringkasan
 
@@ -89,9 +89,26 @@ Hasil review Codex atas Fase 1 (7 masalah, dibuktikan di `ReceivablePaymentPhase
    - Test baru: dua outcome, permission, file wajib.
 6. **Penyesuaian UI status.** Ada sekitar 26 rujukan status di Filament/Support/Services (badge, filter, dashboard, NeedsAttention) yang perlu dicek untuk `processing` dan `reconciliation_required`.
 
-## 5. Fase 2 — Accounting Validation & ET
+## 5. Fase 2 — Accounting Validation & ET ✅
 
-Target: 5 test di `AccountingValidationRecoveryRiskTest` hijau.
+Target: 5 test di `AccountingValidationRecoveryRiskTest` hijau. **Tercapai.** Full suite 325/325.
+
+Catatan implementasi:
+- Helper bersama `App\Support\CoreOutcomeResolution` (capture wajib, jeda `SETTLE_MINUTES` = 15 untuk `NOT_POSTED`). Resolve pembayaran piutang Fase 1 ikut memakainya; perilakunya tetap.
+- Folder capture (disk `local`): `installment-repayment-resolutions/`, `gl-to-gl-resolutions/`, `early-termination-resolutions/`.
+- **Migration baru**: kolom `journal_id` di `insurance_receivable_installment_repayment_attempts`. Accessor `journal_id` memakai kolom ini dulu, lalu `data.journalId` dari respons Core; nilai kosong dianggap tidak ada.
+- Resolve repayment `POSTED`: catatan, capture, dan nomor jurnal wajib. Jurnal disimpan di attempt dalam transaksi resolve, sebelum refund. Repayment yang dikerjakan manual di Core mendapat attempt sendiri. Jurnal yang berbeda dari jurnal Core ditolak.
+- Lock AV bersama (`ApproveAccountingValidationAction::whileLocked`, TTL 300 detik) dipakai approve AV, Retry, Resolve repayment, resolve refund, Reject, dan Return.
+- `NOT_POSTED` untuk repayment (`ResolveInstallmentRepaymentAction`) dan ET (`ResolveEarlyTerminationNotPostedAction`, tombol baru di System). Retry setelah `NOT_POSTED` tidak lagi dibandingkan dengan payload attempt lama (repayment, ET, GL), mengikuti pola Fase 1.
+- Refund post-death di-resolve lewat `ResolveEarlyTerminationTopUpReconciliationAction` (namanya tetap). Capture sekarang wajib untuk top-up ET juga.
+- Hasil review Codex (6 temuan, dibuktikan di `AccountingValidationRecoveryRiskTest`, `EarlyTerminationActionTest`, `EarlyTerminationManualResolutionTest`) sudah diperbaiki:
+  - R1: refund yang masih menunggu rekonsiliasi memblok AV walaupun histori TRS hasil refresh tidak lagi memuat jurnalnya.
+  - R2: repayment `00` tanpa jurnal masuk `VERIFICATION_FAILED_AFTER_EXECUTION` dan di-resolve dengan jurnal.
+  - R3: retry setelah `NOT_POSTED` tidak macet walaupun nominal atau pokok berubah.
+  - R5: resolve refund wajib maker-checker AV dan lock AV.
+  - R6: resolve ET `POSTED` (kode 77) atas attempt ambigu wajib capture dan catatan. Untuk kasus itu Approval Queue tidak menampilkan approve; resolve dilakukan dari halaman receivable.
+- Dilepas berdasarkan D12: R4, yaitu proses mati di tengah call Core sehingga attempt nyangkut `PROCESSING`/`PENDING` (non-deterministik). `markRepaymentPostSucceeded` tetap dipindah ke dalam `try`. Varian R1 berupa nominal refund yang sudah posting berubah di TRS juga dilepas.
+
 
 0. **Prioritas: resolve repayment angsuran wajib nomor jurnal Core (Codex re-review #4).** Repayment ambigu (07, tanpa jurnal) yang di-resolve membuat proses refund tidak mengenali jurnal itu sebagai milik bank, sehingga uang OPER bisa ikut di-refund ke debitur. Resolver wajib mengisi nomor jurnal repayment dari capture Core, dan nomor itu disimpan di attempt sebelum refund berjalan.
 1. **Maker-checker sebelum Core (C1, A3).**

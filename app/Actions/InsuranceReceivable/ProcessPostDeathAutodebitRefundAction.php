@@ -3,6 +3,7 @@
 namespace App\Actions\InsuranceReceivable;
 
 use App\Models\ApiIntegrationLog;
+use App\Models\GlToGlTransaction;
 use App\Models\InsuranceReceivable;
 use App\Models\InsuranceReceivableInstallmentRepaymentAttempt;
 use App\Models\User;
@@ -34,6 +35,14 @@ class ProcessPostDeathAutodebitRefundAction
 
         if (! $log instanceof ApiIntegrationLog) {
             $this->fail('Contract Outstanding response is required to check post-death payments.');
+        }
+
+        // A refund Core may still be processing blocks AV even when the refreshed history no longer lists its journal.
+        if ($receivable->glToGlTransactions()
+            ->where('purpose', GlToGlTransaction::PURPOSE_POST_DEATH_AUTODEBIT_REFUND)
+            ->get()
+            ->contains(fn (GlToGlTransaction $transaction): bool => ! $transaction->isSatisfied() && ! $transaction->canRetry())) {
+            $this->fail('A post-death refund awaits reconciliation; resolve it before completing Accounting Validation.');
         }
 
         $deathDate = $receivable->date_of_death->toDateString();

@@ -57,7 +57,9 @@ class ManualEarlyTerminationApprovalQueueWorkflowAdapter extends BaseApprovalQue
             && $this->canActOnCurrentStep($request, $user)
             && $user->can('resolveEarlyTermination', $receivable)
             && $receivable->manualEarlyTerminationSubmitted()
-            && $receivable->canResolveEarlyTermination();
+            && $receivable->canResolveEarlyTermination()
+            // An ambiguous Core attempt needs a capture upload, which only the receivable page offers.
+            && $receivable->earlyTerminationTransactions()->latest('id')->first()?->awaitsReconciliation() !== true;
     }
 
     public function approve(ApprovalRequest $request, User $user, ?string $notes = null): void

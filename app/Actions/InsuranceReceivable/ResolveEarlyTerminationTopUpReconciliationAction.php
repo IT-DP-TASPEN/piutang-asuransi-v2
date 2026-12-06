@@ -2,18 +2,27 @@
 
 namespace App\Actions\InsuranceReceivable;
 
+use App\Models\ApprovalRequest;
 use App\Models\GlToGlTransaction;
 use App\Models\InsuranceReceivable;
 use App\Models\User;
+use App\Services\Approval\ApprovalService;
 use App\Services\InsuranceReceivable\InsuranceReceivableStageLogger;
+use App\Support\CoreOutcomeResolution;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
+/**
+ * Resolves an ET top-up or post-death refund GL-to-GL whose Core outcome is unknown, with the Core capture as evidence.
+ */
 class ResolveEarlyTerminationTopUpReconciliationAction
 {
+    public const CAPTURE_DIRECTORY = 'gl-to-gl-resolutions';
+
     public function __construct(
         private readonly InsuranceReceivableStageLogger $stageLogger,
+        private readonly ApprovalService $approvalService,
     ) {}
 
     public function handle(
@@ -22,11 +31,9 @@ class ResolveEarlyTerminationTopUpReconciliationAction
         string $outcome,
         User $user,
         ?string $notes = null,
+        ?string $capturePath = null,
     ): GlToGlTransaction {
-        if (! in_array($purpose, [
-            GlToGlTransaction::PURPOSE_EARLY_TERMINATION_FLAT_SPREAD_TOP_UP,
-            GlToGlTransaction::PURPOSE_EARLY_TERMINATION_CONTRACT_TOP_UP,
-        ], true)) {
+        if (! in_array($purpose, InsuranceReceivable::reconcilableGlPurposes(), true)) {
             throw ValidationException::withMessages([
                 'purpose' => 'Unsupported Early Termination top up component.',
             ]);
@@ -53,6 +60,29 @@ class ResolveEarlyTerminationTopUpReconciliationAction
             ]);
         }
 
+        CoreOutcomeResolution::assertCapture($capturePath, self::CAPTURE_DIRECTORY);
+
+        if ($purpose !== GlToGlTransaction::PURPOSE_POST_DEATH_AUTODEBIT_REFUND) {
+            return $this->resolve($receivable, $purpose, $outcome, $user, $notes, $capturePath);
+        }
+
+        // A refund belongs to Accounting Validation: its outcome decides whether the next AV run posts again, so the AV
+        // maker-checker applies and the resolve waits for any AV run in flight.
+        return ApproveAccountingValidationAction::whileLocked($receivable, function () use ($receivable, $purpose, $outcome, $user, $notes, $capturePath): GlToGlTransaction {
+            $request = $this->approvalService->latestActiveRequest($receivable, ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION);
+
+            if (! $request instanceof ApprovalRequest || ! $this->approvalService->canActOnCurrentStep($request, $user)) {
+                throw ValidationException::withMessages([
+                    'approval' => 'You cannot act on this Accounting Validation step.',
+                ]);
+            }
+
+            return $this->resolve($receivable, $purpose, $outcome, $user, $notes, $capturePath);
+        });
+    }
+
+    private function resolve(InsuranceReceivable $receivable, string $purpose, string $outcome, User $user, ?string $notes, ?string $capturePath): GlToGlTransaction
+    {
         $lock = Cache::lock("insurance-receivable:{$receivable->getKey()}:et-top-up-reconciliation", 120);
 
         if (! $lock->get()) {
@@ -72,7 +102,7 @@ class ResolveEarlyTerminationTopUpReconciliationAction
                 ]);
             }
 
-            return DB::transaction(function () use ($transaction, $purpose, $outcome, $amount, $user, $notes): GlToGlTransaction {
+            return DB::transaction(function () use ($transaction, $purpose, $outcome, $amount, $user, $notes, $capturePath): GlToGlTransaction {
                 $locked = GlToGlTransaction::query()
                     ->whereKey($transaction->getKey())
                     ->lockForUpdate()
@@ -82,6 +112,10 @@ class ResolveEarlyTerminationTopUpReconciliationAction
                     throw ValidationException::withMessages([
                         'reconciliation' => 'Early Termination top up component no longer requires reconciliation.',
                     ]);
+                }
+
+                if ($outcome === GlToGlTransaction::RESOLUTION_OUTCOME_NOT_POSTED) {
+                    CoreOutcomeResolution::assertSettled($locked->created_at, 'GL-to-GL');
                 }
 
                 $locked->forceFill([
@@ -99,6 +133,7 @@ class ResolveEarlyTerminationTopUpReconciliationAction
                         'amount' => (string) $amount,
                         'original_status' => $locked->status,
                         'outcome' => $outcome,
+                        ...CoreOutcomeResolution::capturePayload((string) $capturePath),
                     ],
                     'resolution_notes' => $notes,
                     'resolved_by' => $user->id,

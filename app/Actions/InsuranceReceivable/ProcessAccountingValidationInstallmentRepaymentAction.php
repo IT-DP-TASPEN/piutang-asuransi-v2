@@ -117,45 +117,69 @@ class ProcessAccountingValidationInstallmentRepaymentAction
                 ]);
             }
 
-            $this->markRepaymentPostSucceeded($repayment, $attempt, $result, $user);
+            try {
+                $this->markRepaymentPostSucceeded($repayment, $attempt, $result, $user);
 
-            $postInquiry = $this->coreBankingClient->inquireLoan(
-                accountNumber: $repayment->account_number,
-                related: $repayment,
-                requestedBy: $user,
-            );
+                // Without its Core journal the post-death refund cannot tell this OPER repayment from the debtor's own.
+                if ($attempt->refresh()->journal_id === null) {
+                    $this->markVerificationFailedAfterExecution(
+                        repayment: $repayment,
+                        result: $result,
+                        message: 'Core confirmed the repayment without a journal number.',
+                        user: $user,
+                    );
 
-            if ($postInquiry['response_code'] !== '00') {
-                $this->markVerificationFailedAfterExecution(
-                    repayment: $repayment,
-                    result: $postInquiry,
-                    message: $this->resultMessage($postInquiry, 'Post-repayment loan inquiry failed.'),
-                    user: $user,
+                    throw ValidationException::withMessages([
+                        'installment_repayment' => 'Core confirmed the repayment without a journal number. Use Resolve Repayment with the journal from Core.',
+                    ]);
+                }
+
+                $postInquiry = $this->coreBankingClient->inquireLoan(
+                    accountNumber: $repayment->account_number,
+                    related: $repayment,
+                    requestedBy: $user,
                 );
 
-                throw ValidationException::withMessages([
-                    'installment_repayment' => 'Installment repayment was posted, but post-repayment verification failed. Use Resolve Repayment.',
-                ]);
+                if ($postInquiry['response_code'] !== '00') {
+                    $this->markVerificationFailedAfterExecution(
+                        repayment: $repayment,
+                        result: $postInquiry,
+                        message: $this->resultMessage($postInquiry, 'Post-repayment loan inquiry failed.'),
+                        user: $user,
+                    );
+
+                    throw ValidationException::withMessages([
+                        'installment_repayment' => 'Installment repayment was posted, but post-repayment verification failed. Use Resolve Repayment.',
+                    ]);
+                }
+
+                $afterOutstanding = $this->moneyDecimal($postInquiry['data']['loanOutStanding'] ?? null, 'Post-repayment loan outstanding');
+                $beforeOutstanding = BigDecimal::of((string) $repayment->loan_outstanding_before);
+
+                if (! $afterOutstanding->isLessThan($beforeOutstanding)) {
+                    $this->markVerificationFailedAfterExecution(
+                        repayment: $repayment,
+                        result: $postInquiry,
+                        message: 'Loan outstanding has not decreased after installment repayment.',
+                        user: $user,
+                        loanOutstandingAfter: (string) $afterOutstanding->toScale(2, RoundingMode::HalfUp),
+                    );
+
+                    throw ValidationException::withMessages([
+                        'installment_repayment' => 'Loan outstanding has not decreased after installment repayment. Use Resolve Repayment.',
+                    ]);
+                }
+
+                return $this->markExecuted($repayment, $postInquiry, $afterOutstanding, $user);
+            } catch (Throwable $exception) {
+                // Core posted; whatever broke afterwards must leave the repayment resolvable, never stuck in processing.
+                if ($repayment->refresh()->status === InsuranceReceivableInstallmentRepayment::STATUS_PROCESSING) {
+                    $message = $exception instanceof ValidationException ? collect($exception->errors())->flatten()->first() : $exception->getMessage();
+                    $this->markVerificationFailedAfterExecution($repayment, $postInquiry ?? null, "Post-repayment verification failed: {$message}", $user);
+                }
+
+                throw $exception;
             }
-
-            $afterOutstanding = $this->moneyDecimal($postInquiry['data']['loanOutStanding'] ?? null, 'Post-repayment loan outstanding');
-            $beforeOutstanding = BigDecimal::of((string) $repayment->loan_outstanding_before);
-
-            if (! $afterOutstanding->isLessThan($beforeOutstanding)) {
-                $this->markVerificationFailedAfterExecution(
-                    repayment: $repayment,
-                    result: $postInquiry,
-                    message: 'Loan outstanding has not decreased after installment repayment.',
-                    user: $user,
-                    loanOutstandingAfter: (string) $afterOutstanding->toScale(2, RoundingMode::HalfUp),
-                );
-
-                throw ValidationException::withMessages([
-                    'installment_repayment' => 'Loan outstanding has not decreased after installment repayment. Use Resolve Repayment.',
-                ]);
-            }
-
-            return $this->markExecuted($repayment, $postInquiry, $afterOutstanding, $user);
         } finally {
             $lock->release();
         }
@@ -330,6 +354,7 @@ class ProcessAccountingValidationInstallmentRepaymentAction
 
             if ($locked instanceof InsuranceReceivableInstallmentRepayment) {
                 if ($locked->status === InsuranceReceivableInstallmentRepayment::STATUS_FAILED
+                    && $locked->resolution_outcome !== InsuranceReceivableInstallmentRepayment::RESOLUTION_OUTCOME_NOT_POSTED
                     && ! BigDecimal::of((string) $locked->installment_amount)->toScale(2, RoundingMode::HalfUp)->isEqualTo($installment)) {
                     $locked->forceFill([
                         'status' => InsuranceReceivableInstallmentRepayment::STATUS_RECONCILIATION_REQUIRED,
@@ -493,7 +518,9 @@ class ProcessAccountingValidationInstallmentRepaymentAction
             $latest = $attempts->sortByDesc('id')->first();
             $validationPayload = $this->repaymentPayload($locked, '__REFERENCE__');
 
+            // An attempt confirmed as not posted (with capture) carries no risk, so the fresh payload may differ from it.
             if ($latest instanceof InsuranceReceivableInstallmentRepaymentAttempt
+                && $locked->resolution_outcome !== InsuranceReceivableInstallmentRepayment::RESOLUTION_OUTCOME_NOT_POSTED
                 && $latest->status === InsuranceReceivableInstallmentRepaymentAttempt::STATUS_FAILED
                 && is_array($latest->request_payload)
                 && ! $this->payloadComparator->same($latest->request_payload, $validationPayload)) {
@@ -650,7 +677,7 @@ class ProcessAccountingValidationInstallmentRepaymentAction
 
     private function markVerificationFailedAfterExecution(
         InsuranceReceivableInstallmentRepayment $repayment,
-        array $result,
+        ?array $result,
         string $message,
         User $user,
         ?string $loanOutstandingAfter = null,
@@ -661,12 +688,12 @@ class ProcessAccountingValidationInstallmentRepaymentAction
                 ->lockForUpdate()
                 ->firstOrFail()
                 ->forceFill([
-                    'post_repayment_inquiry_api_integration_log_id' => $result['log_id'],
+                    'post_repayment_inquiry_api_integration_log_id' => $result['log_id'] ?? null,
                     'loan_outstanding_after' => $loanOutstandingAfter,
                     'status' => InsuranceReceivableInstallmentRepayment::STATUS_VERIFICATION_FAILED_AFTER_EXECUTION,
-                    'response_code' => $result['response_code'],
-                    'response_description' => $result['description'],
-                    'response_payload' => $this->responsePayload($result),
+                    'response_code' => $result['response_code'] ?? null,
+                    'response_description' => $result['description'] ?? null,
+                    'response_payload' => $result === null ? null : $this->responsePayload($result),
                     'last_error_message' => $message,
                 ])
                 ->save();

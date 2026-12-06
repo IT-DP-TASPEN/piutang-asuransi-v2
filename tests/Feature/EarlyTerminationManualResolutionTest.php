@@ -11,6 +11,7 @@ use App\Models\ApiIntegrationLog;
 use App\Models\ApprovalRequest;
 use App\Models\ApprovalStep;
 use App\Models\BranchOffice;
+use App\Models\EarlyTerminationTransaction;
 use App\Models\GlToGlTransaction;
 use App\Models\InsuranceReceivable;
 use App\Models\User;
@@ -22,6 +23,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 use Tests\TestCase;
@@ -120,6 +122,54 @@ class EarlyTerminationManualResolutionTest extends TestCase
         Http::assertSent(fn (Request $request): bool => $request->url() === 'http://core.test/inquiry/detail/loan'
             && $request->body() === $expectedBody
             && $request->header('Signature')[0] === hash_hmac('sha256', $expectedBody, 'secret-key'));
+    }
+
+    // A3: the maker who confirmed the manual ET cannot also verify it, even when holding accounting_approver.
+    public function test_maker_with_approver_role_cannot_verify_own_manual_early_termination(): void
+    {
+        $maker = $this->userWithRole('accounting_maker', '000');
+        $maker->assignRole('accounting_approver');
+        $receivable = app(SubmitManualEarlyTerminationConfirmationAction::class)->handle($this->receivable(), $maker, 'Executed manually in core.');
+        Http::fake(['http://core.test/inquiry/detail/loan' => Http::response(['responseCode' => '77', 'description' => 'Data Not Found', 'data' => []])]);
+
+        try {
+            app(ResolveEarlyTerminationManuallyAction::class)->handle($receivable, $maker, 'Self verification.');
+            $this->fail('The maker verified their own manual Early Termination.');
+        } catch (ValidationException) {
+        }
+
+        $this->assertSame(ApprovalRequest::STATUS_SUBMITTED, ApprovalRequest::query()->sole()->status);
+        $this->assertSame(InsuranceReceivable::WORKFLOW_STATUS_MANUAL_EARLY_TERMINATION_SUBMITTED, $receivable->refresh()->workflow_status);
+        Http::assertNothingSent();
+    }
+
+    // Codex review R6: closing an ambiguous ET attempt as posted needs the Core capture (D2), not only loan inquiry code 77.
+    public function test_ambiguous_attempt_resolved_as_posted_requires_core_capture(): void
+    {
+        Storage::fake(InsuranceReceivable::DOCUMENT_DISK);
+        $receivable = $this->receivable([
+            'workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED,
+            'system_status' => InsuranceReceivable::SYSTEM_STATUS_EARLY_TERMINATION_FAILED,
+        ]);
+        $attempt = $receivable->earlyTerminationTransactions()->create([
+            'trx_reference' => 'ET-REF-1',
+            'status' => EarlyTerminationTransaction::STATUS_UNKNOWN_TIMEOUT,
+            'resolution_status' => EarlyTerminationTransaction::RESOLUTION_STATUS_RECONCILIATION_REQUIRED,
+        ]);
+        $user = $this->userWithRole('accounting_approver', '000');
+        Http::fake(['http://core.test/inquiry/detail/loan' => Http::response(['responseCode' => '77', 'description' => 'Data Not Found', 'data' => []])]);
+
+        try {
+            app(ResolveEarlyTerminationManuallyAction::class)->handle($receivable, $user, 'Closed in Core.');
+            $this->fail('An ambiguous ET attempt was resolved as posted without a Core capture.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('capture', $exception->errors());
+        }
+
+        Storage::disk(InsuranceReceivable::DOCUMENT_DISK)->put('early-termination-resolutions/capture.png', 'core capture');
+        app(ResolveEarlyTerminationManuallyAction::class)->handle($receivable->refresh(), $user, 'Closed in Core.', 'early-termination-resolutions/capture.png');
+
+        $this->assertSame('early-termination-resolutions/capture.png', $attempt->refresh()->resolution_payload['capture_path'] ?? null);
     }
 
     public function test_code_77_is_also_required_and_accepted_for_failed_early_termination(): void

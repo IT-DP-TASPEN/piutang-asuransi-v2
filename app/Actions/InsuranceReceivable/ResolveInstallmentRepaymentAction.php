@@ -4,13 +4,15 @@ namespace App\Actions\InsuranceReceivable;
 
 use App\Models\ApiIntegrationLog;
 use App\Models\ApprovalRequest;
-use App\Models\ApprovalStep;
 use App\Models\InsuranceReceivable;
 use App\Models\InsuranceReceivableInstallmentRepayment;
+use App\Models\InsuranceReceivableInstallmentRepaymentAttempt;
 use App\Models\User;
 use App\Services\Approval\ApprovalService;
 use App\Services\CoreBanking\CoreBankingClient;
+use App\Services\CoreBanking\CoreTransactionReferenceGenerator;
 use App\Services\InsuranceReceivable\InsuranceReceivableStageLogger;
+use App\Support\CoreOutcomeResolution;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Illuminate\Support\Facades\Cache;
@@ -20,15 +22,55 @@ use Throwable;
 
 class ResolveInstallmentRepaymentAction
 {
+    public const CAPTURE_DIRECTORY = 'installment-repayment-resolutions';
+
     public function __construct(
         private readonly ApprovalService $approvalService,
         private readonly CoreBankingClient $coreBankingClient,
         private readonly PrepareAccountingValidationContractOutstandingAction $contractOutstandingAction,
         private readonly ProcessPostDeathAutodebitRefundAction $postDeathRefundAction,
         private readonly InsuranceReceivableStageLogger $stageLogger,
+        private readonly CoreTransactionReferenceGenerator $referenceGenerator,
     ) {}
 
-    public function handle(InsuranceReceivable $insuranceReceivable, User $user, ?string $notes = null): InsuranceReceivable
+    /**
+     * Posted: the resolver confirms the repayment's Core journal from the capture; it is stored on the attempt before the
+     * post-death refund runs, so the refund never pays the bank's own OPER repayment back to the debtor.
+     * Not posted: only for an unknown Core outcome, after Core has settled (D11); the repayment becomes retryable.
+     */
+    public function handle(
+        InsuranceReceivable $insuranceReceivable,
+        User $user,
+        ?string $notes = null,
+        string $outcome = InsuranceReceivableInstallmentRepayment::RESOLUTION_OUTCOME_POSTED,
+        ?string $capturePath = null,
+        ?string $journalId = null,
+    ): InsuranceReceivable {
+        if (! in_array($outcome, [
+            InsuranceReceivableInstallmentRepayment::RESOLUTION_OUTCOME_POSTED,
+            InsuranceReceivableInstallmentRepayment::RESOLUTION_OUTCOME_NOT_POSTED,
+        ], true)) {
+            throw ValidationException::withMessages(['outcome' => 'Choose whether Core posted the installment repayment.']);
+        }
+
+        if (trim((string) $notes) === '') {
+            throw ValidationException::withMessages(['notes' => 'Resolution notes are required.']);
+        }
+
+        CoreOutcomeResolution::assertCapture($capturePath, self::CAPTURE_DIRECTORY);
+        $journalId = trim((string) $journalId);
+        $posted = $outcome === InsuranceReceivableInstallmentRepayment::RESOLUTION_OUTCOME_POSTED;
+
+        if ($posted && $journalId === '') {
+            throw ValidationException::withMessages(['journal_id' => 'Enter the Core journal number of the repayment from the capture.']);
+        }
+
+        return ApproveAccountingValidationAction::whileLocked($insuranceReceivable, function () use ($insuranceReceivable, $user, $notes, $capturePath, $journalId, $posted): InsuranceReceivable {
+            return $this->resolve($insuranceReceivable, $user, (string) $notes, (string) $capturePath, $journalId, $posted);
+        });
+    }
+
+    private function resolve(InsuranceReceivable $insuranceReceivable, User $user, string $notes, string $capturePath, string $journalId, bool $posted): InsuranceReceivable
     {
         $lock = Cache::lock("insurance-receivable:{$insuranceReceivable->getKey()}:accounting-installment-repayment", 120);
 
@@ -45,13 +87,10 @@ class ResolveInstallmentRepaymentAction
             /** @var ApprovalRequest $request */
             $request = $context['request'];
 
-            if (in_array($repayment->status, [
-                InsuranceReceivableInstallmentRepayment::STATUS_UNKNOWN_TIMEOUT,
-                InsuranceReceivableInstallmentRepayment::STATUS_RECONCILIATION_REQUIRED,
-            ], true) && trim((string) $notes) === '') {
-                throw ValidationException::withMessages([
-                    'installment_repayment' => 'Resolution notes are required for unknown installment repayment reconciliation.',
-                ]);
+            if (! $posted) {
+                $this->resolveNotPosted($repayment, $request, $user, $notes, $capturePath);
+
+                return $insuranceReceivable->refresh();
             }
 
             $result = $this->coreBankingClient->inquireLoan(
@@ -86,7 +125,7 @@ class ResolveInstallmentRepaymentAction
                 ]);
             }
 
-            DB::transaction(function () use ($insuranceReceivable, $repayment, $request, $result, $afterOutstanding, $user, $notes): void {
+            DB::transaction(function () use ($insuranceReceivable, $repayment, $request, $result, $afterOutstanding, $user, $notes, $capturePath, $journalId): void {
                 $locked = InsuranceReceivableInstallmentRepayment::query()
                     ->whereKey($repayment->getKey())
                     ->lockForUpdate()
@@ -119,6 +158,8 @@ class ResolveInstallmentRepaymentAction
                         'api_integration_log_id' => $result['log_id'],
                         'loan_outstanding_before' => (string) $locked->loan_outstanding_before,
                         'loan_outstanding_after' => (string) $afterOutstanding->toScale(2, RoundingMode::HalfUp),
+                        'journal_id' => $journalId,
+                        ...CoreOutcomeResolution::capturePayload($capturePath),
                     ],
                     'resolution_notes' => $notes,
                     'resolved_by' => $user->id,
@@ -137,6 +178,7 @@ class ResolveInstallmentRepaymentAction
                     apiLog: $this->apiLog($result['log_id']),
                 );
 
+                $this->recordJournal($locked, $journalId, $user);
             });
 
             $businessDate = now('Asia/Jakarta')->toDateString();
@@ -164,7 +206,12 @@ class ResolveInstallmentRepaymentAction
                 ->firstOrFail();
 
             $request = $this->activeAccountingRequest($locked);
-            $this->assertCanActOnApproval($request, $user);
+
+            if (! $this->approvalService->canActOnCurrentStep($request, $user)) {
+                throw ValidationException::withMessages([
+                    'approval' => 'You cannot act on this Accounting Validation step.',
+                ]);
+            }
 
             $repayment = InsuranceReceivableInstallmentRepayment::query()
                 ->where('insurance_receivable_id', $locked->id)
@@ -201,34 +248,99 @@ class ResolveInstallmentRepaymentAction
         return $request;
     }
 
-    private function assertCanActOnApproval(ApprovalRequest $request, User $user): void
+    /**
+     * The journal belongs to the attempt that reached Core; a repayment done by hand in Core gets its own attempt row.
+     */
+    private function recordJournal(InsuranceReceivableInstallmentRepayment $repayment, string $journalId, User $user): void
     {
-        $step = $request->steps()
-            ->where('status', ApprovalStep::STATUS_PENDING)
-            ->orderBy('step_order')
-            ->first();
+        $attempt = $repayment->attempts()->lockForUpdate()->latest('id')->first();
 
-        if (! $step instanceof ApprovalStep) {
-            throw ValidationException::withMessages([
-                'approval' => 'No pending approval step found.',
-            ]);
-        }
+        if ($attempt instanceof InsuranceReceivableInstallmentRepaymentAttempt
+            && $attempt->status !== InsuranceReceivableInstallmentRepaymentAttempt::STATUS_FAILED) {
+            if ($attempt->journal_id !== null && $attempt->journal_id !== $journalId) {
+                throw ValidationException::withMessages([
+                    'journal_id' => "Core returned journal {$attempt->journal_id} for this repayment, not {$journalId}.",
+                ]);
+            }
 
-        if ($user->hasRole('super_admin')) {
+            $attempt->forceFill([
+                'status' => InsuranceReceivableInstallmentRepaymentAttempt::STATUS_SUCCESS,
+                'journal_id' => $journalId,
+            ])->save();
+
             return;
         }
 
-        if ($step->assigned_user_id !== null && $step->assigned_user_id !== $user->id) {
-            throw ValidationException::withMessages([
-                'approval' => 'Approval step is assigned to another user.',
-            ]);
-        }
+        $attemptNo = ((int) $repayment->attempts()->max('attempt_no')) + 1;
+        $repayment->attempts()->create([
+            'attempt_no' => $attemptNo,
+            'reference_number' => $this->referenceGenerator->installmentRepayment($repayment->insurance_receivable_id, $repayment->id, $attemptNo),
+            'journal_id' => $journalId,
+            'status' => InsuranceReceivableInstallmentRepaymentAttempt::STATUS_SUCCESS,
+            'error_message' => 'Repayment posted manually in Core; recorded at resolve.',
+            'executed_by' => $user->id,
+            'executed_at' => now(),
+        ]);
+    }
 
-        if ($step->role_name !== null && ! $user->hasRole($step->role_name)) {
-            throw ValidationException::withMessages([
-                'approval' => "Approval step requires role {$step->role_name}.",
-            ]);
-        }
+    private function resolveNotPosted(
+        InsuranceReceivableInstallmentRepayment $repayment,
+        ApprovalRequest $request,
+        User $user,
+        string $notes,
+        string $capturePath,
+    ): void {
+        DB::transaction(function () use ($repayment, $request, $user, $notes, $capturePath): void {
+            $locked = InsuranceReceivableInstallmentRepayment::query()
+                ->whereKey($repayment->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if (! in_array($locked->status, [
+                InsuranceReceivableInstallmentRepayment::STATUS_UNKNOWN_TIMEOUT,
+                InsuranceReceivableInstallmentRepayment::STATUS_RECONCILIATION_REQUIRED,
+            ], true)) {
+                throw ValidationException::withMessages([
+                    'outcome' => 'Only a repayment whose Core outcome is unknown can be resolved as not posted.',
+                ]);
+            }
+
+            $attempt = $locked->attempts()->lockForUpdate()->latest('id')->first();
+
+            if ($attempt?->status === InsuranceReceivableInstallmentRepaymentAttempt::STATUS_SUCCESS) {
+                throw ValidationException::withMessages([
+                    'outcome' => 'Core already confirmed this repayment as posted; resolve it as posted.',
+                ]);
+            }
+
+            CoreOutcomeResolution::assertSettled($attempt?->created_at, 'installment repayment');
+
+            $attempt->forceFill([
+                'status' => InsuranceReceivableInstallmentRepaymentAttempt::STATUS_FAILED,
+                'error_message' => "Resolved as not posted in Core: {$notes}",
+            ])->save();
+
+            $locked->forceFill([
+                'status' => InsuranceReceivableInstallmentRepayment::STATUS_FAILED,
+                'last_error_message' => "Resolved as not posted in Core: {$notes}",
+                'resolution_outcome' => InsuranceReceivableInstallmentRepayment::RESOLUTION_OUTCOME_NOT_POSTED,
+                'resolution_payload' => ['attempt_id' => $attempt->id, ...CoreOutcomeResolution::capturePayload($capturePath)],
+                'resolution_notes' => $notes,
+                'resolved_by' => $user->id,
+                'resolved_at' => now(),
+            ])->save();
+
+            $this->stageLogger->log(
+                receivable: $locked->insuranceReceivable,
+                event: 'accounting_validation_installment_repayment_resolved_not_posted',
+                fromStatus: $repayment->status,
+                toStatus: InsuranceReceivableInstallmentRepayment::STATUS_FAILED,
+                description: $notes,
+                metadata: ['installment_repayment_id' => $locked->id, 'attempt_id' => $attempt->id],
+                actor: $user,
+                approvalRequest: $request,
+            );
+        });
     }
 
     private function recordFailedResolve(

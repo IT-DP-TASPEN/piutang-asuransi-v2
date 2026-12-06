@@ -12,6 +12,7 @@ use App\Actions\InsuranceReceivable\ConfirmCollectabilityChangeCompletedAction;
 use App\Actions\InsuranceReceivable\QueueEarlyTerminationAction;
 use App\Actions\InsuranceReceivable\RejectInsuranceReceivableApprovalAction;
 use App\Actions\InsuranceReceivable\ResolveEarlyTerminationManuallyAction;
+use App\Actions\InsuranceReceivable\ResolveEarlyTerminationNotPostedAction;
 use App\Actions\InsuranceReceivable\ResolveEarlyTerminationTopUpReconciliationAction;
 use App\Actions\InsuranceReceivable\ResolveInstallmentRepaymentAction;
 use App\Actions\InsuranceReceivable\RetryInstallmentRepaymentAction;
@@ -25,6 +26,7 @@ use App\Models\ClaimStatusChangeRequest;
 use App\Models\EarlyTerminationTransaction;
 use App\Models\GlToGlTransaction;
 use App\Models\InsuranceReceivable;
+use App\Models\InsuranceReceivableInstallmentRepayment;
 use App\Models\User;
 use App\Services\Approval\ApprovalService;
 use App\Services\InsuranceReceivable\InsuranceReceivableInquiryDispatcher;
@@ -71,6 +73,7 @@ class ViewInsuranceReceivable extends ViewRecord
                 $this->resolveEarlyTerminationTopUpReconciliationAction(),
                 $this->submitManualEarlyTerminationConfirmationAction(),
                 $this->resolveEarlyTerminationAction(),
+                $this->resolveEarlyTerminationNotPostedAction(),
                 $this->confirmCollectabilityChangeAction(),
                 Action::make('viewApiLogs')
                     ->label('View API Logs')
@@ -298,12 +301,25 @@ class ViewInsuranceReceivable extends ViewRecord
         return Action::make('resolveInstallmentRepayment')
             ->label('Resolve Repayment')
             ->color('warning')
-            ->requiresConfirmation()
-            ->modalDescription('Use after repayment was verified or performed manually in core. The app verifies that loan outstanding decreased.')
+            ->modalDescription('Check the repayment in Core and upload the capture. Posted: enter its Core journal number; the app also verifies that loan outstanding decreased. Not posted: only for an unknown Core outcome, 15 minutes after it was sent; Retry Repayment becomes available.')
             ->visible(fn (): bool => (auth()->user()?->can('resolveInstallmentRepayment', $this->getRecord()) ?? false)
                 && $this->getRecord()->canResolveInstallmentRepayment())
             ->form([
-                Textarea::make('notes')->maxLength(65535),
+                Select::make('outcome')
+                    ->label('Core outcome')
+                    ->options([
+                        InsuranceReceivableInstallmentRepayment::RESOLUTION_OUTCOME_POSTED => 'Posted in Core',
+                        InsuranceReceivableInstallmentRepayment::RESOLUTION_OUTCOME_NOT_POSTED => 'Not posted in Core',
+                    ])
+                    ->live()
+                    ->required(),
+                TextInput::make('journal_id')
+                    ->label('Core journal number')
+                    ->visible(fn ($get): bool => $get('outcome') === InsuranceReceivableInstallmentRepayment::RESOLUTION_OUTCOME_POSTED)
+                    ->required()
+                    ->maxLength(255),
+                $this->coreCaptureUpload(ResolveInstallmentRepaymentAction::CAPTURE_DIRECTORY),
+                Textarea::make('notes')->required()->maxLength(65535),
             ])
             ->action(function (array $data): void {
                 $user = auth()->user();
@@ -312,11 +328,36 @@ class ViewInsuranceReceivable extends ViewRecord
                     abort(403);
                 }
 
-                app(ResolveInstallmentRepaymentAction::class)->handle($this->getRecord(), $user, $data['notes'] ?? null);
+                app(ResolveInstallmentRepaymentAction::class)->handle(
+                    $this->getRecord(),
+                    $user,
+                    $data['notes'],
+                    $data['outcome'],
+                    $this->coreCapturePath($data),
+                    $data['journal_id'] ?? null,
+                );
                 $this->record = $this->getRecord()->refresh();
 
                 Notification::make()->success()->title('Installment repayment resolved')->send();
             });
+    }
+
+    private function coreCaptureUpload(string $directory): FileUpload
+    {
+        return FileUpload::make('capture_path')
+            ->label('Core transaction capture')
+            ->disk(InsuranceReceivable::DOCUMENT_DISK)
+            ->directory($directory)
+            ->acceptedFileTypes(['application/pdf', 'image/png', 'image/jpeg'])
+            ->preventFilePathTampering()
+            ->required();
+    }
+
+    private function coreCapturePath(array $data): string
+    {
+        $capture = $data['capture_path'] ?? '';
+
+        return (string) (is_array($capture) ? reset($capture) : $capture);
     }
 
     private function resolveEarlyTerminationTopUpReconciliationAction(): Action
@@ -325,7 +366,7 @@ class ViewInsuranceReceivable extends ViewRecord
             ->label('Resolve Top Up Transaction')
             ->color('warning')
             ->requiresConfirmation()
-            ->modalDescription('Resolve only after verifying the exact GL reference in Core. OPER balance does not prove this transaction posted.')
+            ->modalDescription('Resolve only after verifying the exact GL reference in Core and uploading its capture. OPER balance does not prove this transaction posted. Not posted is accepted 15 minutes after the transaction was sent.')
             ->visible(fn (): bool => (auth()->user()?->can('reconcileEarlyTerminationTopUp', $this->getRecord()) ?? false))
             ->form([
                 Select::make('purpose')
@@ -333,14 +374,17 @@ class ViewInsuranceReceivable extends ViewRecord
                     ->options(fn (): array => $this->getRecord()
                         ->glToGlTransactions()
                         ->where('resolution_status', GlToGlTransaction::RESOLUTION_STATUS_RECONCILIATION_REQUIRED)
-                        ->whereIn('purpose', [
-                            GlToGlTransaction::PURPOSE_EARLY_TERMINATION_FLAT_SPREAD_TOP_UP,
-                            GlToGlTransaction::PURPOSE_EARLY_TERMINATION_CONTRACT_TOP_UP,
-                        ])
+                        ->whereIn('purpose', InsuranceReceivable::reconcilableGlPurposes())
+                        ->oldest('id')
                         ->get()
+                        // Keyed by purpose, so the latest attempt wins (the one the action resolves); another stuck refund appears after it is resolved.
                         ->mapWithKeys(fn (GlToGlTransaction $transaction): array => [
                             $transaction->purpose => collect([
-                                $transaction->purpose === GlToGlTransaction::PURPOSE_EARLY_TERMINATION_FLAT_SPREAD_TOP_UP ? 'LSA' : 'PiutangAsuransi',
+                                match ($transaction->purpose) {
+                                    GlToGlTransaction::PURPOSE_EARLY_TERMINATION_FLAT_SPREAD_TOP_UP => 'LSA',
+                                    GlToGlTransaction::PURPOSE_POST_DEATH_AUTODEBIT_REFUND => 'Post-death refund',
+                                    default => 'PiutangAsuransi',
+                                },
                                 $transaction->reference_number,
                                 'IDR '.($transaction->request_payload['amount'] ?? '-'),
                             ])->join(' | '),
@@ -354,6 +398,7 @@ class ViewInsuranceReceivable extends ViewRecord
                         GlToGlTransaction::RESOLUTION_OUTCOME_NOT_POSTED => 'Mark as Not Posted',
                     ])
                     ->required(),
+                $this->coreCaptureUpload(ResolveEarlyTerminationTopUpReconciliationAction::CAPTURE_DIRECTORY),
                 Textarea::make('notes')
                     ->label('Reconciliation reason')
                     ->required()
@@ -368,7 +413,7 @@ class ViewInsuranceReceivable extends ViewRecord
 
                 try {
                     app(ResolveEarlyTerminationTopUpReconciliationAction::class)
-                        ->handle($this->getRecord(), $data['purpose'], $data['outcome'], $user, $data['notes'] ?? null);
+                        ->handle($this->getRecord(), $data['purpose'], $data['outcome'], $user, $data['notes'] ?? null, $this->coreCapturePath($data));
                     $this->record = $this->getRecord()->refresh();
 
                     Notification::make()->success()->title('Top up reconciliation resolved')->send();
@@ -439,12 +484,15 @@ class ViewInsuranceReceivable extends ViewRecord
             ->label('Verify & Resolve Early Termination')
             ->color('warning')
             ->requiresConfirmation()
-            ->modalDescription('Use this only after Early Termination has been executed manually in core. The app only verifies the loan account through inquiry and resolves it when core returns response code 77 (Data Not Found).')
+            ->modalDescription('Use this only after Early Termination has been executed manually in core. The app only verifies the loan account through inquiry and resolves it when core returns response code 77 (Data Not Found). When the last Core attempt is unknown, upload the Core capture.')
             ->visible(fn (): bool => (auth()->user()?->can('resolveEarlyTermination', $this->getRecord()) ?? false)
                 && $this->getRecord()->canResolveEarlyTermination())
-            ->form([
-                Textarea::make('notes')->maxLength(65535),
-            ])
+            ->form(fn (): array => $this->latestEarlyTerminationAttemptIsAmbiguous()
+                ? [
+                    $this->coreCaptureUpload(ResolveEarlyTerminationNotPostedAction::CAPTURE_DIRECTORY),
+                    Textarea::make('notes')->required()->maxLength(65535),
+                ]
+                : [Textarea::make('notes')->maxLength(65535)])
             ->action(function (array $data): void {
                 $user = auth()->user();
 
@@ -453,7 +501,7 @@ class ViewInsuranceReceivable extends ViewRecord
                 }
 
                 try {
-                    app(ResolveEarlyTerminationManuallyAction::class)->handle($this->getRecord(), $user, $data['notes'] ?? null);
+                    app(ResolveEarlyTerminationManuallyAction::class)->handle($this->getRecord(), $user, $data['notes'] ?? null, $this->coreCapturePath($data) ?: null);
                     $this->record = $this->getRecord()->refresh();
 
                     Notification::make()->success()->title('Early termination resolved')->send();
@@ -465,6 +513,42 @@ class ViewInsuranceReceivable extends ViewRecord
                         ->send();
                 }
             });
+    }
+
+    private function resolveEarlyTerminationNotPostedAction(): Action
+    {
+        return Action::make('resolveEarlyTerminationNotPosted')
+            ->label('Resolve Early Termination as Not Posted')
+            ->color('warning')
+            ->modalDescription('Use only when Core has no record of this Early Termination, 15 minutes after it was sent. Upload the Core capture; Retry Early Termination becomes available.')
+            ->visible(fn (): bool => $this->canResolveEarlyTerminationNotPosted())
+            ->form([
+                $this->coreCaptureUpload(ResolveEarlyTerminationNotPostedAction::CAPTURE_DIRECTORY),
+                Textarea::make('notes')->required()->maxLength(65535),
+            ])
+            ->action(function (array $data): void {
+                $user = auth()->user();
+
+                if (! $user instanceof User) {
+                    abort(403);
+                }
+
+                app(ResolveEarlyTerminationNotPostedAction::class)->handle($this->getRecord(), $user, $data['notes'], $this->coreCapturePath($data));
+                $this->record = $this->getRecord()->refresh();
+
+                Notification::make()->success()->title('Early termination marked as not posted')->send();
+            });
+    }
+
+    private function canResolveEarlyTerminationNotPosted(): bool
+    {
+        return (auth()->user()?->can('resolveEarlyTermination', $this->getRecord()) ?? false)
+            && $this->latestEarlyTerminationAttemptIsAmbiguous();
+    }
+
+    private function latestEarlyTerminationAttemptIsAmbiguous(): bool
+    {
+        return $this->getRecord()->earlyTerminationTransactions()->latest('id')->first()?->awaitsReconciliation() === true;
     }
 
     private function confirmCollectabilityChangeAction(): Action
@@ -662,6 +746,7 @@ class ViewInsuranceReceivable extends ViewRecord
             && $record->canResolveInstallmentRepayment();
 
         return $canRetryInquiry
+            || $this->canResolveEarlyTerminationNotPosted()
             || $this->canRetryRpa(RunKolekRpaJob::OPERATION_OPER_ACCOUNT)
             || $this->canRetryRpa(RunKolekRpaJob::OPERATION_COLLECTABILITY)
             || $this->canRetryRpa(RunKolekRpaJob::OPERATION_RESTORE_REPAYMENT_ACCOUNT)

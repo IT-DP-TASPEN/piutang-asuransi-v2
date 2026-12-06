@@ -27,6 +27,7 @@ use App\Models\EarlyTerminationTransaction;
 use App\Models\InsuranceCompany;
 use App\Models\InsuranceReceivable;
 use App\Models\User;
+use App\Services\Approval\ApprovalService;
 use App\Services\InsuranceReceivable\InsuranceReceivableStageLogger;
 use Database\Seeders\BranchOfficeSeeder;
 use Database\Seeders\ClaimStatusSeeder;
@@ -278,6 +279,21 @@ class WorkflowQueueAutomationTest extends TestCase
             ->assertActionHidden('approveApproval')
             ->assertActionHidden('rejectApproval')
             ->assertActionHidden('returnApproval');
+    }
+
+    // D6: a draft whose inquiry completed but whose auto-submit failed can rerun the inquiry, which submits again.
+    public function test_completed_inquiry_without_submission_can_retry_inquiry(): void
+    {
+        $this->seedDependencies();
+        $maker = $this->userWithRole('branch_maker', '001');
+        $stuck = $this->receivableFor($maker, ['system_status' => InsuranceReceivable::SYSTEM_STATUS_INQUIRY_COMPLETED]);
+        $submitted = $this->receivableFor($maker, ['system_status' => InsuranceReceivable::SYSTEM_STATUS_INQUIRY_COMPLETED]);
+        app(ApprovalService::class)->submit($submitted, ApprovalRequest::WORKFLOW_CLAIM_SUBMISSION_BRANCH, $maker);
+
+        Livewire::actingAs($maker)
+            ->test(ViewInsuranceReceivable::class, ['record' => $stuck->id])
+            ->assertActionVisible('retryInquiry');
+        $this->assertFalse($submitted->refresh()->canRetryInquiry(), 'A draft already waiting for approval must not rerun the inquiry.');
     }
 
     public function test_accounting_approval_automatically_queues_early_termination(): void

@@ -16,6 +16,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'response_payload',
     'response_code',
     'response_description',
+    'journal_id',
     'status',
     'error_message',
     'executed_by',
@@ -56,13 +57,17 @@ class InsuranceReceivableInstallmentRepaymentAttempt extends Model
     }
 
     /**
-     * Core journal id from the stored transactional response (`data.journalId`).
+     * Core journal id: the one the resolver confirmed from the Core capture, else the stored Core response (`data.journalId`).
      *
-     * @return Attribute<?string, never>
+     * @return Attribute<?string, ?string>
      */
     protected function journalId(): Attribute
     {
-        return Attribute::get(fn (): ?string => ($journal = data_get($this->response_payload, 'data.journalId')) === null ? null : (string) $journal);
+        return Attribute::get(function (?string $value): ?string {
+            $journal = trim((string) ($value ?? data_get($this->response_payload, 'data.journalId')));
+
+            return $journal === '' ? null : $journal;
+        });
     }
 
     protected function casts(): array

@@ -19,6 +19,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
@@ -35,6 +36,7 @@ class EarlyTerminationTopUpReconciliationTest extends TestCase
             'core_banking.signature_secret' => 'secret-key',
         ]);
         Carbon::setTestNow('2026-09-13 10:20:30');
+        Storage::fake(InsuranceReceivable::DOCUMENT_DISK);
         $this->seed([
             BranchOfficeSeeder::class,
             InsuranceCompanySeeder::class,
@@ -116,6 +118,7 @@ class EarlyTerminationTopUpReconciliationTest extends TestCase
             GlToGlTransaction::RESOLUTION_OUTCOME_POSTED,
             $user,
             'Confirmed exact reference in Core journal.',
+            $this->capture(),
         );
 
         $this->assertSame(GlToGlTransaction::RESOLUTION_STATUS_RESOLVED_MANUALLY, $resolved->resolution_status);
@@ -126,6 +129,7 @@ class EarlyTerminationTopUpReconciliationTest extends TestCase
         $this->assertSame($resolved->id, $resolved->resolution_payload['gl_to_gl_transaction_id']);
         $this->assertSame($resolved->reference_number, $resolved->resolution_payload['reference_number']);
         $this->assertSame('93.00', $resolved->resolution_payload['amount']);
+        $this->assertSame($this->capture(), $resolved->resolution_payload['capture_path']);
         $this->assertSame($apiLogCount, ApiIntegrationLog::query()->count());
 
         Http::fake([
@@ -148,13 +152,24 @@ class EarlyTerminationTopUpReconciliationTest extends TestCase
             ->where('purpose', GlToGlTransaction::PURPOSE_EARLY_TERMINATION_CONTRACT_TOP_UP)
             ->sole();
 
-        $resolved = app(ResolveEarlyTerminationTopUpReconciliationAction::class)->handle(
+        $notPosted = fn (): GlToGlTransaction => app(ResolveEarlyTerminationTopUpReconciliationAction::class)->handle(
             $receivable->refresh(),
             GlToGlTransaction::PURPOSE_EARLY_TERMINATION_CONTRACT_TOP_UP,
             GlToGlTransaction::RESOLUTION_OUTCOME_NOT_POSTED,
             $user,
             'Confirmed exact reference absent from Core journal.',
+            $this->capture(),
         );
+
+        try {
+            $notPosted();
+            $this->fail('Not posted must wait until Core has settled.');
+        } catch (ValidationException $exception) {
+            $this->assertStringContainsString('may still post', $exception->errors()['outcome'][0]);
+        }
+
+        Carbon::setTestNow(now()->addMinutes(16));
+        $resolved = $notPosted();
 
         $this->assertTrue($resolved->canRetry());
         $this->assertSame(GlToGlTransaction::STATUS_UNKNOWN_TIMEOUT, $resolved->status);
@@ -219,6 +234,14 @@ class EarlyTerminationTopUpReconciliationTest extends TestCase
             $user,
             'Unknown is not a resolution.',
         );
+    }
+
+    private function capture(): string
+    {
+        $path = ResolveEarlyTerminationTopUpReconciliationAction::CAPTURE_DIRECTORY.'/capture.png';
+        Storage::disk(InsuranceReceivable::DOCUMENT_DISK)->put($path, 'core capture');
+
+        return $path;
     }
 
     /** @return array{InsuranceReceivable, User, callable(): int} */

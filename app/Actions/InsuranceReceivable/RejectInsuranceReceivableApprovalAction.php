@@ -31,7 +31,7 @@ class RejectInsuranceReceivableApprovalAction
             ]);
         }
 
-        return DB::transaction(function () use ($insuranceReceivable, $user, $notes): InsuranceReceivable {
+        return ApproveAccountingValidationAction::whileLocked($insuranceReceivable, fn (): InsuranceReceivable => DB::transaction(function () use ($insuranceReceivable, $user, $notes): InsuranceReceivable {
             $request = $this->activeRequestFor($insuranceReceivable);
             $this->assertCanReject($insuranceReceivable, $request, $user);
 
@@ -55,7 +55,7 @@ class RejectInsuranceReceivableApprovalAction
             );
 
             return $insuranceReceivable->refresh();
-        });
+        }));
     }
 
     private function activeRequestFor(InsuranceReceivable $insuranceReceivable): ApprovalRequest
@@ -95,6 +95,13 @@ class RejectInsuranceReceivableApprovalAction
             && $insuranceReceivable->installmentRepayment()->lockForUpdate()->first()?->mayHavePosted()) {
             throw ValidationException::withMessages([
                 'installment_repayment' => 'The installment repayment already reached Core. Finish Accounting Validation or resolve the repayment instead.',
+            ]);
+        }
+
+        if ($request->workflow_code === ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION
+            && $insuranceReceivable->postDeathRefundMayHavePosted()) {
+            throw ValidationException::withMessages([
+                'post_death_refund' => 'A post-death refund already reached Core. Finish Accounting Validation or resolve the refund instead.',
             ]);
         }
     }

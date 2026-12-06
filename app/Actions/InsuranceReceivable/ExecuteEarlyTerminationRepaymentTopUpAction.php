@@ -137,7 +137,8 @@ class ExecuteEarlyTerminationRepaymentTopUpAction
                     ]);
                 }
 
-                if (is_array($latest->request_payload)) {
+                // An attempt confirmed as not posted (with capture) carries no risk, so the fresh payload may differ from it.
+                if (is_array($latest->request_payload) && $latest->resolution_outcome !== GlToGlTransaction::RESOLUTION_OUTCOME_NOT_POSTED) {
                     if (! $this->payloadComparator->same($latest->request_payload, $validationPayload)) {
                         $this->markReconciliationRequired($latest, 'Current Early Termination top up payload differs from failed attempt payload.');
 

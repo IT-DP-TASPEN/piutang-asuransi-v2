@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Actions\InsuranceReceivable\ExecuteEarlyTerminationAction;
+use App\Actions\InsuranceReceivable\ResolveEarlyTerminationNotPostedAction;
 use App\Models\ApiIntegrationLog;
 use App\Models\BranchOffice;
 use App\Models\CoreTransactionReference;
@@ -17,6 +18,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
@@ -155,6 +157,92 @@ class EarlyTerminationActionTest extends TestCase
         } finally {
             Http::assertSentCount(1);
         }
+    }
+
+    // Codex re-review #5: an ambiguous ET that Core never posted can be resolved as not posted (capture, after D11), then retried.
+    public function test_ambiguous_early_termination_resolved_not_posted_can_be_retried(): void
+    {
+        config(['core_banking.base_url' => 'http://core.test', 'core_banking.signature_secret' => 'secret-key']);
+        Carbon::setTestNow('2026-05-31 10:20:30');
+        $this->seedDependencies();
+        Storage::fake(InsuranceReceivable::DOCUMENT_DISK);
+        Storage::disk(InsuranceReceivable::DOCUMENT_DISK)->put('early-termination-resolutions/capture.png', 'core capture');
+        $user = $this->userWithRole('accounting_approver', '000');
+        $receivable = $this->formedReceivable();
+        Http::fake(['http://core.test/loan/earlytermination/' => Http::sequence()
+            ->push(['responseCode' => '07', 'description' => 'Timeout / Transaction is being processed'])
+            ->push(['responseCode' => '00', 'description' => 'Success', 'data' => ['journalId' => 'J-ET']])]);
+        app(ExecuteEarlyTerminationAction::class)->handle($receivable, $user);
+        $receivable->forceFill(['system_status' => InsuranceReceivable::SYSTEM_STATUS_EARLY_TERMINATION_FAILED])->save();
+        $resolve = fn () => app(ResolveEarlyTerminationNotPostedAction::class)->handle($receivable->refresh(), $user, 'Not in Core.', 'early-termination-resolutions/capture.png');
+
+        try {
+            $resolve();
+            $this->fail('Not posted must wait until Core has settled.');
+        } catch (ValidationException $exception) {
+            $this->assertStringContainsString('may still post', $exception->errors()['outcome'][0]);
+        }
+
+        Carbon::setTestNow(now()->addMinutes(16));
+        $resolve();
+        $second = app(ExecuteEarlyTerminationAction::class)->handle($receivable->refresh(), $user);
+
+        $this->assertSame(EarlyTerminationTransaction::STATUS_SUCCESS, $second->status);
+        Http::assertSentCount(2);
+    }
+
+    // Codex review R3: an ET resolved not posted is retryable even when the principal changed meanwhile.
+    public function test_not_posted_early_termination_retries_after_principal_changed(): void
+    {
+        config(['core_banking.base_url' => 'http://core.test', 'core_banking.signature_secret' => 'secret-key']);
+        Carbon::setTestNow('2026-05-31 10:20:30');
+        $this->seedDependencies();
+        Storage::fake(InsuranceReceivable::DOCUMENT_DISK);
+        Storage::disk(InsuranceReceivable::DOCUMENT_DISK)->put('early-termination-resolutions/capture.png', 'core capture');
+        $user = $this->userWithRole('accounting_approver', '000');
+        $receivable = $this->formedReceivable();
+        Http::fake(['http://core.test/loan/earlytermination/' => Http::sequence()
+            ->push(['responseCode' => '07', 'description' => 'Timeout / Transaction is being processed'])
+            ->push(['responseCode' => '00', 'description' => 'Success', 'data' => ['journalId' => 'J-ET']])]);
+        app(ExecuteEarlyTerminationAction::class)->handle($receivable, $user);
+        $receivable->forceFill(['system_status' => InsuranceReceivable::SYSTEM_STATUS_EARLY_TERMINATION_FAILED])->save();
+        Carbon::setTestNow(now()->addMinutes(16));
+        app(ResolveEarlyTerminationNotPostedAction::class)->handle($receivable->refresh(), $user, 'Not in Core.', 'early-termination-resolutions/capture.png');
+        $receivable->forceFill(['loan_outstanding' => '1100.00'])->save();
+
+        try {
+            app(ExecuteEarlyTerminationAction::class)->handle($receivable->refresh(), $user);
+        } catch (ValidationException) {
+        }
+
+        Http::assertSentCount(2);
+    }
+
+    // #4: a posted ET records its receivable status in the same transaction as the Core answer.
+    public function test_successful_early_termination_writes_receivable_status_atomically(): void
+    {
+        config(['core_banking.base_url' => 'http://core.test', 'core_banking.signature_secret' => 'secret-key']);
+        $this->seedDependencies();
+        $receivable = $this->formedReceivable();
+        Http::fake(['http://core.test/loan/earlytermination/' => Http::response(['responseCode' => '00', 'description' => 'Success', 'data' => ['journalId' => 'J-ET']])]);
+
+        app(ExecuteEarlyTerminationAction::class)->handle($receivable, $this->userWithRole('accounting_approver', '000'));
+
+        $receivable->refresh();
+        $this->assertSame(InsuranceReceivable::SYSTEM_STATUS_EARLY_TERMINATION_EXECUTED, $receivable->system_status);
+        $this->assertNotNull($receivable->early_termination_executed_at);
+    }
+
+    private function formedReceivable(): InsuranceReceivable
+    {
+        return InsuranceReceivable::factory()->create([
+            'branch_code' => '001',
+            'branch_office_id' => BranchOffice::query()->where('branch_code', '001')->firstOrFail()->id,
+            'loan_account_number' => '3010010000000068',
+            'loan_outstanding' => '1000.00',
+            'receivable_amount' => '1000.00',
+            'workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED,
+        ]);
     }
 
     private function seedDependencies(): void

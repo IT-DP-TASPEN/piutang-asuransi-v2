@@ -79,19 +79,12 @@ class ExecuteEarlyTerminationJob implements ShouldQueue
                 return;
             }
 
+            // The action records the executed status in the same transaction as Core's answer.
             if ($transaction->status === EarlyTerminationTransaction::STATUS_SUCCESS) {
-                $successfulFromStatus = $receivable->system_status;
-                $receivable->forceFill([
-                    'workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_EARLY_TERMINATION_EXECUTED,
-                    'system_status' => InsuranceReceivable::SYSTEM_STATUS_EARLY_TERMINATION_EXECUTED,
-                    'last_error_message' => null,
-                    'early_termination_executed_at' => now(),
-                ])->saveQuietly();
-
                 $logger->log(
-                    receivable: $receivable,
+                    receivable: $receivable->refresh(),
                     event: 'early_termination_executed',
-                    fromStatus: $successfulFromStatus,
+                    fromStatus: InsuranceReceivable::SYSTEM_STATUS_EARLY_TERMINATION_PROCESSING,
                     toStatus: InsuranceReceivable::SYSTEM_STATUS_EARLY_TERMINATION_EXECUTED,
                     description: 'Early termination executed.',
                     metadata: ['transaction_id' => $transaction->id],
@@ -127,8 +120,11 @@ class ExecuteEarlyTerminationJob implements ShouldQueue
         string $message,
         ?User $actor,
     ): void {
+        $receivable->refresh();
+
         if ($receivable->isTerminal()
             || in_array($receivable->system_status, [
+                InsuranceReceivable::SYSTEM_STATUS_EARLY_TERMINATION_EXECUTED,
                 InsuranceReceivable::SYSTEM_STATUS_EARLY_TERMINATION_RESOLVED,
                 InsuranceReceivable::SYSTEM_STATUS_EARLY_TERMINATION_MANUAL_EXECUTION_REQUIRED,
                 InsuranceReceivable::SYSTEM_STATUS_EARLY_TERMINATION_TOP_UP_FAILED,

@@ -43,8 +43,8 @@ class PrepareAccountingValidationContractOutstandingAction
             $productCode = $resolved['product_code'] ?? $this->lsaResolver->productCode($receivable->product_id);
             $trxType = $resolved['trx_type'] ?? null;
 
-            if ($receivable->contract_outstanding_amount !== null) {
-                $this->validateExistingSnapshot($receivable, $freshOutstanding, $businessDate);
+            if ($receivable->contract_outstanding_amount !== null && $this->snapshotIsFor($receivable, $businessDate)) {
+                $this->validateContractAgainstFincloud($receivable, $this->moneyDecimal($receivable->contract_outstanding_amount, 'Contract outstanding snapshot'), $freshOutstanding);
                 $spread = $freshOutstanding->minus($this->moneyDecimal($receivable->contract_outstanding_amount, 'Contract outstanding snapshot'));
                 if ($spread->isGreaterThan('0') && $trxType === null) {
                     $this->logInvalidContract($receivable, $user, 'Positive spread requires mapped LSA transaction type.', $receivable->contract_outstanding_api_log_id);
@@ -70,6 +70,12 @@ class PrepareAccountingValidationContractOutstandingAction
 
                 return $receivable->refresh();
             }
+
+            // A snapshot from an earlier business date is replaced: the claim is contractual as of the AV approval date (D3).
+            $previousAsOf = $receivable->contract_outstanding_amount === null ? null : [
+                'amount' => $receivable->contract_outstanding_amount,
+                'as_of' => $receivable->contract_outstanding_as_of?->toDateString(),
+            ];
 
             $this->stageLogger->log(
                 receivable: $receivable,
@@ -118,13 +124,13 @@ class PrepareAccountingValidationContractOutstandingAction
                 ]);
             }
 
-            $stored = DB::transaction(function () use ($receivable, $contract, $contractOutstanding, $productCode, $trxType): InsuranceReceivable {
+            $stored = DB::transaction(function () use ($receivable, $contract, $contractOutstanding, $productCode, $trxType, $businessDate): InsuranceReceivable {
                 $locked = InsuranceReceivable::query()
                     ->whereKey($receivable->getKey())
                     ->lockForUpdate()
                     ->firstOrFail();
 
-                if ($locked->contract_outstanding_amount !== null) {
+                if ($locked->contract_outstanding_amount !== null && $this->snapshotIsFor($locked, $businessDate)) {
                     return $locked;
                 }
 
@@ -142,9 +148,13 @@ class PrepareAccountingValidationContractOutstandingAction
 
             $this->stageLogger->log(
                 receivable: $stored,
-                event: 'contract_outstanding_snapshot_stored',
-                description: 'Contract Outstanding snapshot stored.',
+                event: $previousAsOf === null ? 'contract_outstanding_snapshot_stored' : 'contract_outstanding_snapshot_refreshed',
+                description: $previousAsOf === null
+                    ? 'Contract Outstanding snapshot stored.'
+                    : "Contract Outstanding snapshot refreshed from {$previousAsOf['as_of']} to {$contract->returnedAsOf}.",
                 metadata: [
+                    'previous_contract_outstanding_amount' => $previousAsOf['amount'] ?? null,
+                    'previous_as_of' => $previousAsOf['as_of'] ?? null,
                     'contract_outstanding_amount' => (string) $contractOutstanding,
                     'fresh_fincloud_outstanding' => (string) $freshOutstanding->toScale(2, RoundingMode::HalfUp),
                     'spread' => (string) $spread,
@@ -212,17 +222,10 @@ class PrepareAccountingValidationContractOutstandingAction
         });
     }
 
-    private function validateExistingSnapshot(InsuranceReceivable $receivable, BigDecimal $freshOutstanding, string $businessDate): void
+    private function snapshotIsFor(InsuranceReceivable $receivable, string $businessDate): bool
     {
-        if ($receivable->contract_outstanding_requested_as_of?->toDateString() !== $businessDate
-            || $receivable->contract_outstanding_as_of?->toDateString() !== $businessDate) {
-            throw ValidationException::withMessages([
-                'contract_outstanding' => 'Existing Contract Outstanding snapshot is for a different business date.',
-            ]);
-        }
-
-        $contract = $this->moneyDecimal($receivable->contract_outstanding_amount, 'Contract outstanding snapshot');
-        $this->validateContractAgainstFincloud($receivable, $contract, $freshOutstanding);
+        return $receivable->contract_outstanding_requested_as_of?->toDateString() === $businessDate
+            && $receivable->contract_outstanding_as_of?->toDateString() === $businessDate;
     }
 
     private function validateContractAgainstFincloud(InsuranceReceivable $receivable, BigDecimal $contract, BigDecimal $freshOutstanding): void

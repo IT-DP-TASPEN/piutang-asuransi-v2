@@ -75,6 +75,7 @@ class ExecuteEarlyTerminationAction
                 }
 
                 if ($latest->status === EarlyTerminationTransaction::STATUS_FAILED
+                    && $latest->resolution_outcome !== EarlyTerminationTransaction::RESOLUTION_OUTCOME_NOT_POSTED
                     && is_array($latest->request_payload)
                     && ! $this->payloadComparator->same($latest->request_payload, $validationPayload)) {
                     $this->markReconciliationRequired($latest, 'Current Early Termination payload differs from failed attempt payload.');
@@ -127,6 +128,9 @@ class ExecuteEarlyTerminationAction
                 if ($isSuccess) {
                     $insuranceReceivable->forceFill([
                         'workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_EARLY_TERMINATION_EXECUTED,
+                        'system_status' => InsuranceReceivable::SYSTEM_STATUS_EARLY_TERMINATION_EXECUTED,
+                        'last_error_message' => null,
+                        'early_termination_executed_at' => now(),
                     ])->save();
 
                     RunKolekRpaJob::dispatch($insuranceReceivable->id, RunKolekRpaJob::OPERATION_RESTORE_REPAYMENT_ACCOUNT)->afterCommit();
