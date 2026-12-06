@@ -11,7 +11,6 @@ use App\Filament\Resources\ClaimStatusChangeRequests\ClaimStatusChangeRequestRes
 use App\Models\ClaimStatusChangeRequest;
 use App\Models\User;
 use Filament\Actions\Action;
-use Filament\Actions\DeleteAction;
 use Filament\Forms\Components\Textarea;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
@@ -132,7 +131,6 @@ class EditClaimStatusChangeRequest extends EditRecord
 
                     Notification::make()->success()->title('Claim status request cancelled')->send();
                 }),
-            DeleteAction::make(),
         ];
     }
 }

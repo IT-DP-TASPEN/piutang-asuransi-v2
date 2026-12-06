@@ -25,6 +25,7 @@ use App\Models\BranchOffice;
 use App\Models\CkpnWorkpaper;
 use App\Models\ClaimDocumentType;
 use App\Models\ClaimStatus;
+use App\Models\ClaimStatusChangeRequest;
 use App\Models\GlToGlTransaction;
 use App\Models\InsuranceCompany;
 use App\Models\InsuranceReceivable;
@@ -80,6 +81,24 @@ class SecurityAuditRegressionTest extends TestCase
         Http::preventStrayRequests();
         Queue::fake();
         $this->seed([BranchOfficeSeeder::class, InsuranceCompanySeeder::class, ClaimStatusSeeder::class, ClaimDocumentSeeder::class, RolePermissionSeeder::class]);
+    }
+
+    // #12: receivables and claim status requests close through Cancel only (audit trail); nobody can delete them, not even super_admin.
+    public function test_receivables_and_claim_status_requests_cannot_be_deleted(): void
+    {
+        $admin = $this->userWithRole('super_admin', '000');
+        $receivable = InsuranceReceivable::factory()->create();
+        $request = new ClaimStatusChangeRequest(['insurance_receivable_id' => $receivable->id]);
+
+        foreach (['delete', 'forceDelete', 'restore'] as $ability) {
+            $this->assertFalse($admin->can($ability, $receivable), "super_admin can {$ability} a receivable.");
+            $this->assertFalse($admin->can($ability, $request), "super_admin can {$ability} a claim status request.");
+        }
+
+        foreach (['deleteAny', 'forceDeleteAny', 'restoreAny'] as $ability) {
+            $this->assertFalse($admin->can($ability, InsuranceReceivable::class), "super_admin can {$ability} receivables.");
+            $this->assertFalse($admin->can($ability, ClaimStatusChangeRequest::class), "super_admin can {$ability} claim status requests.");
+        }
     }
 
     public function test_approval_queue_unknown_tab_keeps_branch_scope(): void

@@ -53,6 +53,7 @@ Baseline yang wajib tetap hijau: `AccountingValidationInstallmentRepaymentTest`,
 | D12 | Temuan review yang sangat kecil kemungkinannya atau non-deterministik dilepas | User, 2026-12-06 |
 | D13 | Idealnya satu user satu role | User, 2026-12-06 |
 | D14 | Approval Queue bukan satu-satunya pintu approve; halaman detail tetap bisa approve | User, 2026-12-06 |
+| D15 | Receivable dan claim status change request ditutup lewat Cancel saja, tidak bisa di-delete (super_admin juga tidak) | User, 2026-12-06 |
 
 ## 4. Fase 1 — Jalur pembayaran piutang ✅
 
@@ -150,7 +151,7 @@ Catatan implementasi:
 1. ~~Recovery auto-submit gagal~~ → diputuskan (D6), masuk Fase 2.
 2. ~~Multi-role maker+approver~~ → diputuskan (D13): idealnya satu user satu role. Belum dipaksakan di `UserForm`; maker-checker D4 tetap menjadi pengaman uangnya.
 3. ~~Approval Queue satu-satunya pintu approve (#11)~~ → diputuskan (D14): tidak. Approve tetap bisa dari halaman detail.
-4. **Delete vs Cancel (#12)** untuk receivable dan claim status change request. Workpaper tidak punya Cancel, jadi Delete di sana tetap.
+4. ~~Delete vs Cancel (#12)~~ → diputuskan (D15): receivable dan claim status change request hanya bisa ditutup lewat Cancel. Delete, restore, dan force delete dihapus dari UI, policy, dan permission (migration `2026_12_06_000003`). Baris yang sudah soft-delete tetap tersembunyi. Workpaper CKPN tetap punya Delete.
 
 ## 8. Protokol kerja
 

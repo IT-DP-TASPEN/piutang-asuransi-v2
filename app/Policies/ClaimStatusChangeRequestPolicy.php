@@ -36,36 +36,6 @@ class ClaimStatusChangeRequestPolicy
             ], true));
     }
 
-    public function delete(User $user, ClaimStatusChangeRequest $claimStatusChangeRequest): bool
-    {
-        return $this->can($user, 'Delete') && $this->canAccessRecord($user, $claimStatusChangeRequest);
-    }
-
-    public function deleteAny(User $user): bool
-    {
-        return $this->can($user, 'DeleteAny');
-    }
-
-    public function restore(User $user, ClaimStatusChangeRequest $claimStatusChangeRequest): bool
-    {
-        return $this->can($user, 'Restore') && $this->canAccessRecord($user, $claimStatusChangeRequest);
-    }
-
-    public function restoreAny(User $user): bool
-    {
-        return $this->can($user, 'RestoreAny');
-    }
-
-    public function forceDelete(User $user, ClaimStatusChangeRequest $claimStatusChangeRequest): bool
-    {
-        return $this->can($user, 'ForceDelete') && $this->canAccessRecord($user, $claimStatusChangeRequest);
-    }
-
-    public function forceDeleteAny(User $user): bool
-    {
-        return $this->can($user, 'ForceDeleteAny');
-    }
-
     public function replicate(User $user, ClaimStatusChangeRequest $claimStatusChangeRequest): bool
     {
         return $this->can($user, 'Replicate') && $this->canAccessRecord($user, $claimStatusChangeRequest);

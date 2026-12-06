@@ -13,6 +13,8 @@ class RolePermissionSeeder extends Seeder
     /**
      * Run the database seeds.
      */
+    public const DELETE_ACTIONS = ['Delete', 'DeleteAny', 'Restore', 'RestoreAny', 'ForceDelete', 'ForceDeleteAny'];
+
     public function run(): void
     {
         app(PermissionRegistrar::class)->forgetCachedPermissions();
@@ -64,9 +66,12 @@ class RolePermissionSeeder extends Seeder
 
         $permissions = collect($subjects)
             ->flatMap(function (string $subject) use ($actions): array {
-                $subjectActions = $subject === 'ReceivablePayment'
-                    ? ['ViewAny', 'View', 'Create']
-                    : $actions;
+                $subjectActions = match ($subject) {
+                    'ReceivablePayment' => ['ViewAny', 'View', 'Create'],
+                    // Closed through Cancel only, so the audit trail stays (#12).
+                    'InsuranceReceivable', 'ClaimStatusChangeRequest' => array_values(array_diff($actions, self::DELETE_ACTIONS)),
+                    default => $actions,
+                };
 
                 return array_map(
                     fn (string $action): string => "{$action}:{$subject}",

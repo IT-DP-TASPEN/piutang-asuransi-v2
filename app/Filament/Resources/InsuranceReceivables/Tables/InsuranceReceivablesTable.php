@@ -3,8 +3,6 @@
 namespace App\Filament\Resources\InsuranceReceivables\Tables;
 
 use App\Models\InsuranceReceivable;
-use Filament\Actions\BulkActionGroup;
-use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
 use Filament\Tables\Columns\TextColumn;
@@ -94,11 +92,6 @@ class InsuranceReceivablesTable
                 ViewAction::make(),
                 EditAction::make()
                     ->visible(fn (InsuranceReceivable $record): bool => auth()->user()?->can('update', $record) ?? false),
-            ])
-            ->toolbarActions([
-                BulkActionGroup::make([
-                    DeleteBulkAction::make(),
-                ]),
             ])
             ->defaultSort('created_at', 'desc');
     }

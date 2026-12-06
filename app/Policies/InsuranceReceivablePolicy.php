@@ -45,42 +45,6 @@ class InsuranceReceivablePolicy
         return $insuranceReceivable->isEditable();
     }
 
-    public function delete(User $user, InsuranceReceivable $insuranceReceivable): bool
-    {
-        return $insuranceReceivable->isWorkflowOrigin()
-            && $this->can($user, 'Delete')
-            && $this->canAccessRecord($user, $insuranceReceivable);
-    }
-
-    public function deleteAny(User $user): bool
-    {
-        return $this->can($user, 'DeleteAny');
-    }
-
-    public function restore(User $user, InsuranceReceivable $insuranceReceivable): bool
-    {
-        return $insuranceReceivable->isWorkflowOrigin()
-            && $this->can($user, 'Restore')
-            && $this->canAccessRecord($user, $insuranceReceivable);
-    }
-
-    public function restoreAny(User $user): bool
-    {
-        return $this->can($user, 'RestoreAny');
-    }
-
-    public function forceDelete(User $user, InsuranceReceivable $insuranceReceivable): bool
-    {
-        return $insuranceReceivable->isWorkflowOrigin()
-            && $this->can($user, 'ForceDelete')
-            && $this->canAccessRecord($user, $insuranceReceivable);
-    }
-
-    public function forceDeleteAny(User $user): bool
-    {
-        return $this->can($user, 'ForceDeleteAny');
-    }
-
     public function replicate(User $user, InsuranceReceivable $insuranceReceivable): bool
     {
         return $insuranceReceivable->isWorkflowOrigin()
