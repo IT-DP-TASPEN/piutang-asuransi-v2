@@ -169,7 +169,7 @@ class ExecuteEarlyTerminationRepaymentTopUpAction
             }
 
             $result = $this->coreBankingClient->transferGlToGl($payload, $transaction, $user);
-            $isSuccess = $result['response_code'] === '00';
+            $isSuccess = $result['ok'];
             $description = $result['description'] ?: $result['error_message'] ?: 'GL-to-GL repayment top up failed.';
             $isUnknown = $this->isUnknownResult($result);
 
@@ -342,9 +342,7 @@ class ExecuteEarlyTerminationRepaymentTopUpAction
 
     private function isUnknownResult(array $result): bool
     {
-        // Core posts only on 00 and every definite rejection carries a non-00 responseCode;
-        // without one (5xx, empty body, transport error) the posting may have been applied.
-        return $result['response_code'] === null || $result['error_message'] !== null;
+        return CoreBankingClient::isUnknownOutcome($result);
     }
 
     private function isUniqueConstraintViolation(QueryException $exception): bool

@@ -294,6 +294,30 @@ class AccountingValidationInstallmentRepaymentTest extends TestCase
         $this->assertFalse($repayment->canRetry());
     }
 
+    public function test_ambiguous_repayment_code_is_unknown_not_retryable(): void
+    {
+        [$receivable, $approver] = $this->accountingValidationReceivable(['date_of_death' => '2026-06-14']);
+        Http::fake([
+            'http://core.test/inquiry/detail/loan' => Http::response($this->loanResponse([
+                'accountNumber' => $receivable->loan_account_number,
+                'loanOutStanding' => '10000.00',
+                'nextDueDate' => '20260615',
+            ])),
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => Http::response($this->balanceResponse('2000.00')),
+            'http://core.test/loan/repayment/' => Http::response(['responseCode' => '07', 'description' => 'Timeout / Transaction is being processed', 'data' => []]),
+        ]);
+
+        try {
+            app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $approver);
+            $this->fail('Ambiguous repayment result should block approval.');
+        } catch (ValidationException) {
+        }
+
+        $repayment = InsuranceReceivableInstallmentRepayment::query()->sole();
+        $this->assertSame(InsuranceReceivableInstallmentRepayment::STATUS_UNKNOWN_TIMEOUT, $repayment->status);
+        $this->assertFalse($repayment->canRetry());
+    }
+
     private function accountingValidationReceivable(array $attributes = []): array
     {
         $approver = $this->userWithRole('accounting_approver', '000');

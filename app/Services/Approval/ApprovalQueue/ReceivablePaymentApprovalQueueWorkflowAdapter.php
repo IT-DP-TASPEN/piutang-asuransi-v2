@@ -69,7 +69,6 @@ class ReceivablePaymentApprovalQueueWorkflowAdapter extends BaseApprovalQueueWor
         $payment = $this->paymentRequest($request);
 
         return $payment instanceof ReceivablePaymentRequest
-            && $payment->status === ReceivablePaymentRequest::STATUS_SUBMITTED
             && $this->submittedAndCurrent($request)
             && $this->canActOnCurrentStep($request, $user)
             && $user->can('reject', $payment);

@@ -43,6 +43,8 @@ class ReceivablePaymentRequest extends Model
 
     public const STATUS_GL_FAILED = 'gl_failed';
 
+    public const STATUS_PROCESSING = 'processing';
+
     public const STATUS_RECONCILIATION_REQUIRED = 'reconciliation_required';
 
     public const STATUS_PAYMENT_RECORDED = 'payment_recorded';
@@ -87,6 +89,7 @@ class ReceivablePaymentRequest extends Model
             self::STATUS_SUBMITTED => 'Submitted',
             self::STATUS_VALIDATION_FAILED => 'Validation failed',
             self::STATUS_GL_FAILED => 'GL failed',
+            self::STATUS_PROCESSING => 'Processing',
             self::STATUS_RECONCILIATION_REQUIRED => 'Reconciliation required',
             self::STATUS_PAYMENT_RECORDED => 'Payment recorded',
             self::STATUS_REJECTED => 'Rejected',
@@ -101,6 +104,51 @@ class ReceivablePaymentRequest extends Model
             self::STATUS_VALIDATION_FAILED,
             self::STATUS_GL_FAILED,
         ], true);
+    }
+
+    /**
+     * A request whose Core outcome is unknown or unrecorded must be resolved before the receivable takes another payment.
+     *
+     * @return list<string>
+     */
+    public static function openStatuses(): array
+    {
+        return [
+            self::STATUS_SUBMITTED,
+            self::STATUS_VALIDATION_FAILED,
+            self::STATUS_GL_FAILED,
+            self::STATUS_PROCESSING,
+            self::STATUS_RECONCILIATION_REQUIRED,
+        ];
+    }
+
+    /**
+     * Far longer than one execution can live (120s lock, 30s Core timeouts), so an older processing attempt has no live caller.
+     */
+    public const STALE_PROCESSING_MINUTES = 15;
+
+    /**
+     * Statuses in which Core has definitely not posted anything for this request, so it can still be closed.
+     *
+     * @return list<string>
+     */
+    public static function rejectableStatuses(): array
+    {
+        return [
+            self::STATUS_SUBMITTED,
+            self::STATUS_VALIDATION_FAILED,
+            self::STATUS_GL_FAILED,
+        ];
+    }
+
+    public function canResolve(): bool
+    {
+        if ($this->status === self::STATUS_RECONCILIATION_REQUIRED) {
+            return true;
+        }
+
+        return $this->status === self::STATUS_PROCESSING
+            && $this->glToGlTransaction?->created_at?->lte(now()->subMinutes(self::STALE_PROCESSING_MINUTES)) === true;
     }
 
     /**

@@ -125,6 +125,26 @@ class PostDeathAutodebitRefundTest extends TestCase
         Http::assertNotSent(fn (Request $request): bool => $request->url() === self::GL_URL);
     }
 
+    public function test_ambiguous_refund_code_is_not_retried_with_a_new_reference(): void
+    {
+        [$receivable, $approver] = $this->accountingValidationReceivable();
+        $this->fakeCore(Http::response(['responseCode' => '87', 'description' => 'TrxReference Already Exist', 'data' => []]), [
+            $this->payment('2026-06-20', '1500.00', 'J-AUTODEBIT'),
+        ]);
+
+        foreach ([1, 2] as $attempt) {
+            try {
+                app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable->refresh(), $approver);
+                $this->fail('Ambiguous refund result must block Accounting Validation approval.');
+            } catch (ValidationException) {
+            }
+        }
+
+        $refund = GlToGlTransaction::query()->where('purpose', GlToGlTransaction::PURPOSE_POST_DEATH_AUTODEBIT_REFUND)->sole();
+        $this->assertSame(GlToGlTransaction::STATUS_UNKNOWN_TIMEOUT, $refund->status);
+        $this->assertCount(1, Http::recorded(fn (Request $request): bool => $request->url() === self::GL_URL));
+    }
+
     private function fakeCore(mixed $glResponse, array $history): void
     {
         $loan = [

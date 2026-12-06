@@ -447,11 +447,7 @@ class ApprovalQueueResource extends Resource
         if ($user->can('Approve:ReceivablePaymentRequest') || $user->can('Reject:ReceivablePaymentRequest')) {
             $orWorkflow(fn (Builder $query) => $query
                 ->where('workflow_code', ApprovalRequest::WORKFLOW_RECEIVABLE_PAYMENT)
-                ->whereHasMorph('approvable', [ReceivablePaymentRequest::class], fn (Builder $query) => $query->whereIn('status', [
-                    ReceivablePaymentRequest::STATUS_SUBMITTED,
-                    ReceivablePaymentRequest::STATUS_VALIDATION_FAILED,
-                    ReceivablePaymentRequest::STATUS_GL_FAILED,
-                ])));
+                ->whereHasMorph('approvable', [ReceivablePaymentRequest::class], fn (Builder $query) => $query->whereIn('status', ReceivablePaymentRequest::openStatuses())));
         }
 
         if ($user->can('Approve:CkpnWorkpaper') || $user->can('Reject:CkpnWorkpaper') || $user->can('Return:CkpnWorkpaper')) {

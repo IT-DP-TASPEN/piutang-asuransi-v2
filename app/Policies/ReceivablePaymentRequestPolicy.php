@@ -41,7 +41,7 @@ class ReceivablePaymentRequestPolicy
     {
         return $this->can($user, 'Reject')
             && $this->canAccessRecord($user, $request)
-            && $request->status === ReceivablePaymentRequest::STATUS_SUBMITTED;
+            && in_array($request->status, ReceivablePaymentRequest::rejectableStatuses(), true);
     }
 
     public function retry(User $user, ReceivablePaymentRequest $request): bool
@@ -52,6 +52,13 @@ class ReceivablePaymentRequestPolicy
                 ReceivablePaymentRequest::STATUS_VALIDATION_FAILED,
                 ReceivablePaymentRequest::STATUS_GL_FAILED,
             ], true);
+    }
+
+    public function resolve(User $user, ReceivablePaymentRequest $request): bool
+    {
+        return $this->can($user, 'Resolve')
+            && $this->canAccessRecord($user, $request)
+            && $request->canResolve();
     }
 
     public function update(User $user, ReceivablePaymentRequest $request): bool

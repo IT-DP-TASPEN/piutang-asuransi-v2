@@ -17,6 +17,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
 class EarlyTerminationActionTest extends TestCase
@@ -127,6 +128,33 @@ class EarlyTerminationActionTest extends TestCase
         $this->assertSame('99', $logs[0]->response_body['responseCode']);
         $this->assertSame('00', $logs[1]->response_body['responseCode']);
 
+    }
+
+    public function test_ambiguous_core_code_requires_reconciliation_instead_of_retry(): void
+    {
+        config(['core_banking.base_url' => 'http://core.test', 'core_banking.signature_secret' => 'secret-key']);
+        $this->seedDependencies();
+        $user = $this->userWithRole('accounting_approver', '000');
+        $receivable = InsuranceReceivable::factory()->create([
+            'branch_code' => '001',
+            'branch_office_id' => BranchOffice::query()->where('branch_code', '001')->firstOrFail()->id,
+            'loan_account_number' => '3010010000000068',
+            'loan_outstanding' => '1000.00',
+            'receivable_amount' => '1000.00',
+            'workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED,
+        ]);
+        Http::fake(['http://core.test/loan/earlytermination/' => Http::response(['responseCode' => '07', 'description' => 'Timeout / Transaction is being processed'])]);
+
+        $first = app(ExecuteEarlyTerminationAction::class)->handle($receivable, $user);
+
+        $this->assertSame(EarlyTerminationTransaction::STATUS_UNKNOWN_TIMEOUT, $first->status);
+        $this->expectException(ValidationException::class);
+
+        try {
+            app(ExecuteEarlyTerminationAction::class)->handle($receivable->refresh(), $user);
+        } finally {
+            Http::assertSentCount(1);
+        }
     }
 
     private function seedDependencies(): void

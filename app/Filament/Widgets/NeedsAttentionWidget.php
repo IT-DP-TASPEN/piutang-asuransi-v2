@@ -169,11 +169,7 @@ class NeedsAttentionWidget extends Widget
     {
         $this->checked[] = 'payment requests';
         $open = ReceivablePaymentRequest::query()
-            ->whereIn('status', [
-                ReceivablePaymentRequest::STATUS_SUBMITTED,
-                ReceivablePaymentRequest::STATUS_VALIDATION_FAILED,
-                ReceivablePaymentRequest::STATUS_GL_FAILED,
-            ])
+            ->whereIn('status', ReceivablePaymentRequest::openStatuses())
             ->selectRaw('status, count(*) as total')
             ->groupBy('status')
             ->toBase()
@@ -184,7 +180,9 @@ class NeedsAttentionWidget extends Widget
         }
 
         $labels = ReceivablePaymentRequest::statusOptions();
-        $failed = ($open[ReceivablePaymentRequest::STATUS_VALIDATION_FAILED] ?? 0) + ($open[ReceivablePaymentRequest::STATUS_GL_FAILED] ?? 0);
+        $failed = ($open[ReceivablePaymentRequest::STATUS_VALIDATION_FAILED] ?? 0)
+            + ($open[ReceivablePaymentRequest::STATUS_GL_FAILED] ?? 0)
+            + ($open[ReceivablePaymentRequest::STATUS_RECONCILIATION_REQUIRED] ?? 0);
 
         return [
             'severity' => $failed > 0 ? 'danger' : 'warning',

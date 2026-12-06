@@ -4,9 +4,14 @@ namespace App\Filament\Resources\InsuranceReceivables\RelationManagers;
 
 use App\Actions\ReceivablePayment\ExecuteReceivablePaymentRequestAction;
 use App\Actions\ReceivablePayment\RejectReceivablePaymentRequestAction;
+use App\Actions\ReceivablePayment\ResolveReceivablePaymentRequestAction;
+use App\Models\GlToGlTransaction;
+use App\Models\InsuranceReceivable;
 use App\Models\ReceivablePaymentRequest;
 use App\Models\User;
 use Filament\Actions\Action;
+use Filament\Forms\Components\FileUpload;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Notifications\Notification;
 use Filament\Resources\RelationManagers\RelationManager;
@@ -61,6 +66,51 @@ class ReceivablePaymentRequestsRelationManager extends RelationManager
                     ->requiresConfirmation()
                     ->form([Textarea::make('notes')->maxLength(65535)])
                     ->action(fn (ReceivablePaymentRequest $record, array $data): mixed => $this->execute($record, $data['notes'] ?? null)),
+                Action::make('resolve')
+                    ->label('Resolve')
+                    ->color('warning')
+                    ->visible(fn (ReceivablePaymentRequest $record): bool => auth()->user()?->can('resolve', $record) ?? false)
+                    ->modalDescription(fn (ReceivablePaymentRequest $record): string => sprintf(
+                        'Check reference %s (IDR %s) in Core first. Posted records the payment; not posted makes the request retryable.',
+                        $record->glToGlTransaction?->reference_number ?? '-',
+                        number_format((float) $record->amount, 2, ',', '.'),
+                    ))
+                    ->form([
+                        Select::make('outcome')
+                            ->options([
+                                GlToGlTransaction::RESOLUTION_OUTCOME_POSTED => 'Posted in Core',
+                                GlToGlTransaction::RESOLUTION_OUTCOME_NOT_POSTED => 'Not posted in Core',
+                            ])
+                            ->required(),
+                        FileUpload::make('capture_path')
+                            ->label('Core transaction capture')
+                            ->disk(InsuranceReceivable::DOCUMENT_DISK)
+                            ->directory(ResolveReceivablePaymentRequestAction::CAPTURE_DIRECTORY)
+                            ->acceptedFileTypes(['application/pdf', 'image/png', 'image/jpeg'])
+                            ->preventFilePathTampering()
+                            ->required(),
+                        Textarea::make('notes')->required()->maxLength(65535),
+                    ])
+                    ->action(function (ReceivablePaymentRequest $record, array $data): void {
+                        $user = auth()->user();
+
+                        if (! $user instanceof User) {
+                            abort(403);
+                        }
+
+                        $capture = $data['capture_path'];
+                        $request = app(ResolveReceivablePaymentRequestAction::class)->handle(
+                            request: $record,
+                            user: $user,
+                            outcome: $data['outcome'],
+                            notes: $data['notes'],
+                            capturePath: (string) (is_array($capture) ? reset($capture) : $capture),
+                        );
+
+                        Notification::make()->success()
+                            ->title($request->status === ReceivablePaymentRequest::STATUS_PAYMENT_RECORDED ? 'Payment recorded from Core resolution' : 'Request returned to GL failed; it can be retried')
+                            ->send();
+                    }),
                 Action::make('reject')
                     ->color('danger')
                     ->visible(fn (ReceivablePaymentRequest $record): bool => auth()->user()?->can('reject', $record) ?? false)

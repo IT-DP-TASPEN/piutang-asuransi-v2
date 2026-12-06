@@ -150,6 +150,10 @@ class ReceivablePaymentsRelationManager extends RelationManager
             return false;
         }
 
+        if ($owner->paymentRequests()->whereIn('status', ReceivablePaymentRequest::openStatuses())->exists()) {
+            return false;
+        }
+
         if ($owner->isLegacyOrigin()) {
             return $owner->workflow_status === InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED
                 && $owner->system_status === InsuranceReceivable::SYSTEM_STATUS_LEGACY_IMPORTED;

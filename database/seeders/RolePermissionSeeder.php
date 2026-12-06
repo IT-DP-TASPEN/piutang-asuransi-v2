@@ -97,6 +97,7 @@ class RolePermissionSeeder extends Seeder
                 'Approve:ReceivablePaymentRequest',
                 'Reject:ReceivablePaymentRequest',
                 'Retry:ReceivablePaymentRequest',
+                'Resolve:ReceivablePaymentRequest',
                 'Generate:InsuranceCoverLetter',
                 'Generate:CkpnWorkpaper',
                 'Recalculate:CkpnWorkpaper',
@@ -222,6 +223,7 @@ class RolePermissionSeeder extends Seeder
             'Approve:ReceivablePaymentRequest',
             'Reject:ReceivablePaymentRequest',
             'Retry:ReceivablePaymentRequest',
+            'Resolve:ReceivablePaymentRequest',
         ]);
 
         $roles->get('business_maker')->syncPermissions([

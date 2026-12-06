@@ -170,7 +170,8 @@ class CoreBankingClient
             $responseBody = $response->body();
             $decoded = $this->decodeResponse($responseBody);
             $responseBodyForLog = $this->responseBodyForLog($responseBody);
-            $responseCode = isset($decoded['responseCode']) ? (string) $decoded['responseCode'] : null;
+            $responseCode = trim((string) ($decoded['responseCode'] ?? ''));
+            $responseCode = $responseCode === '' ? null : $responseCode;
             $description = isset($decoded['description']) ? (string) $decoded['description'] : null;
             $data = is_array($decoded['data'] ?? null) ? $decoded['data'] : $decoded;
         } catch (Throwable $exception) {
@@ -211,6 +212,32 @@ class CoreBankingClient
             'log_id' => $log->id,
             'error_message' => $errorMessage,
         ];
+    }
+
+    /**
+     * Response codes from the Core response-code list (Mgate spec, section 4) that do not prove the
+     * posting was refused: 01 system unavailable, 06 internal error, 07 timeout / still processing,
+     * 10 journal exists, 24 data exists, 87 trxReference exists.
+     */
+    public const AMBIGUOUS_RESPONSE_CODES = ['01', '06', '07', '10', '24', '87'];
+
+    /**
+     * A money-moving call may already have posted unless Core definitely accepted or definitely refused it.
+     *
+     * @param  array{ok: bool, status: int|null, response_code: string|null, error_message: string|null}  $result
+     */
+    public static function isUnknownOutcome(array $result): bool
+    {
+        if ($result['ok']) {
+            return false;
+        }
+
+        return $result['error_message'] !== null
+            || $result['response_code'] === null
+            || $result['status'] === null
+            || $result['status'] < 200
+            || $result['status'] >= 300
+            || in_array($result['response_code'], self::AMBIGUOUS_RESPONSE_CODES, true);
     }
 
     /**

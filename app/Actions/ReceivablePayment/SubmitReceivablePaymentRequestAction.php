@@ -120,13 +120,9 @@ class SubmitReceivablePaymentRequestAction
 
     private function validateNoOpenRequest(InsuranceReceivable $receivable): void
     {
-        if ($receivable->paymentRequests()->whereIn('status', [
-            ReceivablePaymentRequest::STATUS_SUBMITTED,
-            ReceivablePaymentRequest::STATUS_VALIDATION_FAILED,
-            ReceivablePaymentRequest::STATUS_GL_FAILED,
-        ])->exists()) {
+        if ($receivable->paymentRequests()->whereIn('status', ReceivablePaymentRequest::openStatuses())->exists()) {
             throw ValidationException::withMessages([
-                'payment_request' => 'Open receivable payment request already exists.',
+                'payment_request' => 'Open receivable payment request already exists. Finish, reject, or resolve it first.',
             ]);
         }
     }

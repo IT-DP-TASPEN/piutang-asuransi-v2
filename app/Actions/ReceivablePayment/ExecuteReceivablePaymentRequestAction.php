@@ -3,7 +3,6 @@
 namespace App\Actions\ReceivablePayment;
 
 use App\Models\ApprovalRequest;
-use App\Models\ApprovalStep;
 use App\Models\GlToGlTransaction;
 use App\Models\InsuranceReceivable;
 use App\Models\ReceivablePayment;
@@ -21,6 +20,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use Throwable;
 
 class ExecuteReceivablePaymentRequestAction
 {
@@ -61,19 +61,22 @@ class ExecuteReceivablePaymentRequestAction
 
             $transaction = $this->prepareGlTransaction($prepared, $user);
 
-            if ($transaction->status === GlToGlTransaction::STATUS_SUCCESS) {
+            if ($transaction->status !== GlToGlTransaction::STATUS_SUCCESS) {
+                $result = $this->coreBankingClient->transferGlToGl($transaction->request_payload, $transaction, $user);
+                $transaction = $this->storeGlOutcome($prepared, $transaction, $result, $user, $notes);
+
+                if ($transaction->status !== GlToGlTransaction::STATUS_SUCCESS) {
+                    return $prepared->refresh();
+                }
+            }
+
+            try {
                 return $this->recordPayment($prepared, $transaction, $user, $notes);
+            } catch (Throwable $exception) {
+                $this->markRecordingFailed($prepared, $exception);
+
+                throw $exception;
             }
-
-            $result = $this->coreBankingClient->transferGlToGl($transaction->request_payload, $transaction, $user);
-            $isSuccess = $result['response_code'] === '00';
-            $description = $result['description'] ?: $result['error_message'] ?: 'GL-to-GL receivable payment failed.';
-
-            if (! $isSuccess) {
-                return $this->markGlFailed($prepared, $transaction, $result, $description, $user, $notes);
-            }
-
-            return $this->recordPayment($prepared, $transaction, $user, $notes, $result, $description);
         } finally {
             $lock->release();
         }
@@ -109,8 +112,12 @@ class ExecuteReceivablePaymentRequestAction
                 ]);
             }
 
-            $approvalRequest = $this->pendingApprovalRequest($locked);
-            $this->assertCanActOnApproval($approvalRequest, $user);
+            if (! $this->approvalService->canActOnCurrentStep($this->pendingApprovalRequest($locked), $user)) {
+                throw ValidationException::withMessages([
+                    'approval' => 'You cannot act on this receivable payment approval step. The submitter and earlier approvers cannot approve it.',
+                ]);
+            }
+
             $receivable = $locked->insuranceReceivable()
                 ->withTrashed()
                 ->lockForUpdate()
@@ -148,6 +155,7 @@ class ExecuteReceivablePaymentRequestAction
                 ->whereKey($request->getKey())
                 ->lockForUpdate()
                 ->firstOrFail();
+            $this->assertStillExecutable($locked);
 
             $locked->forceFill([
                 'saving_account_snapshot' => $snapshot,
@@ -162,13 +170,15 @@ class ExecuteReceivablePaymentRequestAction
     private function prepareGlTransaction(ReceivablePaymentRequest $request, User $user): GlToGlTransaction
     {
         $operationKey = "receivable-payment:{$request->id}:gl";
+        $mismatched = null;
 
         try {
-            return DB::transaction(function () use ($request, $user, $operationKey): GlToGlTransaction {
+            return DB::transaction(function () use ($request, $user, $operationKey, &$mismatched): GlToGlTransaction {
                 $locked = ReceivablePaymentRequest::query()
                     ->whereKey($request->getKey())
                     ->lockForUpdate()
                     ->firstOrFail();
+                $this->assertStillExecutable($locked);
 
                 $receivable = $locked->insuranceReceivable()
                     ->withTrashed()
@@ -186,7 +196,10 @@ class ExecuteReceivablePaymentRequestAction
                 $success = $attempts->first(fn (GlToGlTransaction $attempt): bool => $attempt->isSatisfied());
 
                 if ($success instanceof GlToGlTransaction) {
-                    $locked->forceFill(['gl_to_gl_transaction_id' => $success->id])->save();
+                    $locked->forceFill([
+                        'gl_to_gl_transaction_id' => $success->id,
+                        'status' => ReceivablePaymentRequest::STATUS_PROCESSING,
+                    ])->save();
 
                     return $success->refresh();
                 }
@@ -201,10 +214,12 @@ class ExecuteReceivablePaymentRequestAction
                         ]);
                     }
 
+                    // A payload change only matters while the failed attempt could still be the same posting.
                     if ($latest->status === GlToGlTransaction::STATUS_FAILED
+                        && $latest->resolution_outcome !== GlToGlTransaction::RESOLUTION_OUTCOME_NOT_POSTED
                         && is_array($latest->request_payload)
                         && ! $this->payloadComparator->same($latest->request_payload, $validationPayload)) {
-                        $this->markGlReconciliationRequired($latest, 'Current receivable payment GL payload differs from failed attempt payload.');
+                        $mismatched = $latest->id;
 
                         throw ValidationException::withMessages([
                             'gl_to_gl_transaction' => 'Current receivable payment GL payload differs from failed attempt payload.',
@@ -236,79 +251,159 @@ class ExecuteReceivablePaymentRequestAction
                 ])->save();
                 $this->referenceRegistry->link($reservation, $transaction);
 
-                $locked->forceFill(['gl_to_gl_transaction_id' => $transaction->id])->save();
+                $locked->forceFill([
+                    'gl_to_gl_transaction_id' => $transaction->id,
+                    'status' => ReceivablePaymentRequest::STATUS_PROCESSING,
+                    'last_error_message' => null,
+                ])->save();
 
                 return $transaction->refresh();
             });
+        } catch (ValidationException $exception) {
+            if ($mismatched !== null) {
+                $this->markPayloadMismatch($request, $mismatched);
+            }
+
+            throw $exception;
         } catch (QueryException $exception) {
             if (! $this->isUniqueConstraintViolation($exception)) {
                 throw $exception;
             }
 
-            return GlToGlTransaction::query()
-                ->where('receivable_payment_request_id', $request->id)
-                ->latest('id')
-                ->firstOrFail();
+            throw ValidationException::withMessages([
+                'payment_request' => 'Receivable payment request is already being processed.',
+            ]);
         }
     }
 
+    private function assertStillExecutable(ReceivablePaymentRequest $locked): void
+    {
+        if (! $locked->canRetry()) {
+            throw ValidationException::withMessages([
+                'status' => 'Receivable payment request changed while it was being approved; it is now '.$locked->status.'.',
+            ]);
+        }
+
+        $this->pendingApprovalRequest($locked);
+    }
+
     /**
+     * Persist Core's answer before any later step can throw, so a posted GL is never rolled back to pending.
+     *
      * @param  array<string, mixed>  $result
      */
-    private function markGlFailed(
+    private function storeGlOutcome(
         ReceivablePaymentRequest $request,
         GlToGlTransaction $transaction,
         array $result,
-        string $description,
         User $user,
         ?string $notes,
-    ): ReceivablePaymentRequest {
-        return DB::transaction(function () use ($request, $transaction, $result, $description, $user, $notes): ReceivablePaymentRequest {
+    ): GlToGlTransaction {
+        return DB::transaction(function () use ($request, $transaction, $result, $user, $notes): GlToGlTransaction {
             $transaction = GlToGlTransaction::query()
                 ->whereKey($transaction->getKey())
                 ->lockForUpdate()
                 ->firstOrFail();
-            $isUnknown = $this->isUnknownResult($result);
+
+            if ($transaction->status !== GlToGlTransaction::STATUS_PENDING || $transaction->resolution_status !== null) {
+                $this->markGlReconciliationRequired($transaction, 'Late Core response (code '.($result['response_code'] ?? 'none').') arrived after this attempt was already settled.');
+
+                return $transaction->refresh();
+            }
+
+            $isSuccess = $result['ok'];
+            $isUnknown = ! $isSuccess && $this->isUnknownResult($result);
+            $description = $isSuccess
+                ? ($result['description'] ?: 'GL-to-GL receivable payment succeeded.')
+                : ($result['description'] ?: $result['error_message'] ?: 'GL-to-GL receivable payment failed.');
             $transaction->forceFill($this->glResultAttributes(
                 result: $result,
                 description: $description,
                 user: $user,
-                status: $isUnknown ? GlToGlTransaction::STATUS_UNKNOWN_TIMEOUT : GlToGlTransaction::STATUS_FAILED,
+                status: $isSuccess
+                    ? GlToGlTransaction::STATUS_SUCCESS
+                    : ($isUnknown ? GlToGlTransaction::STATUS_UNKNOWN_TIMEOUT : GlToGlTransaction::STATUS_FAILED),
                 unknown: $isUnknown,
             ))->save();
+
+            if ($isSuccess) {
+                return $transaction->refresh();
+            }
 
             $locked = ReceivablePaymentRequest::query()
                 ->whereKey($request->getKey())
                 ->lockForUpdate()
                 ->firstOrFail();
-            $locked->forceFill([
-                'status' => $isUnknown
-                    ? ReceivablePaymentRequest::STATUS_RECONCILIATION_REQUIRED
-                    : ReceivablePaymentRequest::STATUS_GL_FAILED,
-                'approver_notes' => $notes,
-                'last_error_message' => $description,
-                'gl_executed_at' => $transaction->executed_at,
-            ])->save();
 
-            return $locked->refresh();
+            if ($locked->status === ReceivablePaymentRequest::STATUS_PROCESSING
+                && (int) $locked->gl_to_gl_transaction_id === (int) $transaction->id) {
+                $locked->forceFill([
+                    'status' => $isUnknown
+                        ? ReceivablePaymentRequest::STATUS_RECONCILIATION_REQUIRED
+                        : ReceivablePaymentRequest::STATUS_GL_FAILED,
+                    'approver_notes' => $notes,
+                    'last_error_message' => $description,
+                    'gl_executed_at' => $transaction->executed_at,
+                ])->save();
+            }
+
+            return $transaction->refresh();
+        });
+    }
+
+    private function markRecordingFailed(ReceivablePaymentRequest $request, Throwable $exception): void
+    {
+        $message = $exception instanceof ValidationException
+            ? $this->validationMessage($exception)
+            : $exception->getMessage();
+
+        DB::transaction(function () use ($request, $message): void {
+            $locked = ReceivablePaymentRequest::query()
+                ->whereKey($request->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($locked->status !== ReceivablePaymentRequest::STATUS_PROCESSING) {
+                return;
+            }
+
+            $locked->forceFill([
+                'status' => ReceivablePaymentRequest::STATUS_RECONCILIATION_REQUIRED,
+                'last_error_message' => "Core posted the GL-to-GL but the payment could not be recorded: {$message}",
+            ])->save();
+        });
+    }
+
+    private function markPayloadMismatch(ReceivablePaymentRequest $request, int $transactionId): void
+    {
+        DB::transaction(function () use ($request, $transactionId): void {
+            $this->markGlReconciliationRequired(
+                GlToGlTransaction::query()->whereKey($transactionId)->lockForUpdate()->firstOrFail(),
+                'Current receivable payment GL payload differs from failed attempt payload.',
+            );
+
+            ReceivablePaymentRequest::query()
+                ->whereKey($request->getKey())
+                ->lockForUpdate()
+                ->firstOrFail()
+                ->forceFill([
+                    'status' => ReceivablePaymentRequest::STATUS_RECONCILIATION_REQUIRED,
+                    'last_error_message' => 'Current receivable payment GL payload differs from failed attempt payload.',
+                ])
+                ->save();
         });
     }
 
     /**
-     * @param  array<string, mixed>  $result
+     * Record a payment whose GL-to-GL is already stored as posted (by execution or by manual resolution).
      */
-    /**
-     * @param  array<string, mixed>|null  $result
-     */
-    private function recordPayment(
+    public function recordPayment(
         ReceivablePaymentRequest $request,
         GlToGlTransaction $transaction,
         User $user,
         ?string $notes,
-        ?array $result = null,
-        ?string $description = null,
     ): ReceivablePaymentRequest {
-        return DB::transaction(function () use ($request, $transaction, $user, $notes, $result, $description): ReceivablePaymentRequest {
+        return DB::transaction(function () use ($request, $transaction, $user, $notes): ReceivablePaymentRequest {
             $locked = ReceivablePaymentRequest::query()
                 ->whereKey($request->getKey())
                 ->lockForUpdate()
@@ -316,6 +411,15 @@ class ExecuteReceivablePaymentRequestAction
 
             if ($locked->status === ReceivablePaymentRequest::STATUS_PAYMENT_RECORDED) {
                 return $locked->refresh();
+            }
+
+            if (! in_array($locked->status, [
+                ReceivablePaymentRequest::STATUS_PROCESSING,
+                ReceivablePaymentRequest::STATUS_RECONCILIATION_REQUIRED,
+            ], true)) {
+                throw ValidationException::withMessages([
+                    'status' => 'Receivable payment request is not awaiting payment recording.',
+                ]);
             }
 
             $receivable = $locked->insuranceReceivable()
@@ -326,15 +430,6 @@ class ExecuteReceivablePaymentRequestAction
                 ->whereKey($transaction->getKey())
                 ->lockForUpdate()
                 ->firstOrFail();
-
-            if ($result !== null) {
-                $gl->forceFill($this->glResultAttributes(
-                    $result,
-                    $description ?: 'GL-to-GL receivable payment succeeded.',
-                    $user,
-                    GlToGlTransaction::STATUS_SUCCESS,
-                ))->save();
-            }
 
             if ($gl->status !== GlToGlTransaction::STATUS_SUCCESS) {
                 throw ValidationException::withMessages([
@@ -397,6 +492,7 @@ class ExecuteReceivablePaymentRequestAction
                 ->whereKey($request->getKey())
                 ->lockForUpdate()
                 ->firstOrFail();
+            $this->assertStillExecutable($locked);
             $locked->forceFill([
                 'status' => ReceivablePaymentRequest::STATUS_VALIDATION_FAILED,
                 'last_error_message' => $message,
@@ -417,36 +513,6 @@ class ExecuteReceivablePaymentRequestAction
         }
 
         return $approvalRequest;
-    }
-
-    private function assertCanActOnApproval(ApprovalRequest $approvalRequest, User $user): void
-    {
-        $step = $approvalRequest->steps()
-            ->where('status', ApprovalStep::STATUS_PENDING)
-            ->orderBy('step_order')
-            ->first();
-
-        if (! $step instanceof ApprovalStep) {
-            throw ValidationException::withMessages([
-                'approval' => 'No pending approval step found.',
-            ]);
-        }
-
-        if ($user->hasRole('super_admin')) {
-            return;
-        }
-
-        if ($step->assigned_user_id !== null && $step->assigned_user_id !== $user->id) {
-            throw ValidationException::withMessages([
-                'approval' => 'Approval step is assigned to another user.',
-            ]);
-        }
-
-        if ($step->role_name !== null && ! $user->hasRole($step->role_name)) {
-            throw ValidationException::withMessages([
-                'approval' => "Approval step requires role {$step->role_name}.",
-            ]);
-        }
     }
 
     private function validateReceivable(InsuranceReceivable $receivable): void
@@ -532,9 +598,7 @@ class ExecuteReceivablePaymentRequestAction
 
     private function isUnknownResult(array $result): bool
     {
-        // Core posts only on 00 and every definite rejection carries a non-00 responseCode;
-        // without one (5xx, empty body, transport error) the posting may have been applied.
-        return $result['response_code'] === null || $result['error_message'] !== null;
+        return CoreBankingClient::isUnknownOutcome($result);
     }
 
     private function validationMessage(ValidationException $exception): string

@@ -94,7 +94,7 @@ class ExecuteEarlyTerminationAction
 
             $result = $this->coreBankingClient->earlyTerminateLoan($payload, $transaction, $user);
             $data = $result['data'];
-            $isSuccess = $result['response_code'] === '00';
+            $isSuccess = $result['ok'];
             $isUnknown = $this->isUnknownResult($result);
 
             return DB::transaction(function () use ($insuranceReceivable, $transaction, $result, $data, $user, $isSuccess, $isUnknown): EarlyTerminationTransaction {
@@ -258,9 +258,7 @@ class ExecuteEarlyTerminationAction
 
     private function isUnknownResult(array $result): bool
     {
-        // Core posts only on 00 and every definite rejection carries a non-00 responseCode;
-        // without one (5xx, empty body, transport error) the posting may have been applied.
-        return $result['response_code'] === null || $result['error_message'] !== null;
+        return CoreBankingClient::isUnknownOutcome($result);
     }
 
     private function isUniqueConstraintViolation(QueryException $exception): bool
