@@ -317,7 +317,7 @@ class SecurityAuditRegressionTest extends TestCase
     public function test_core_outcome_resolution_refuses_settled_transactions(): void
     {
         $transaction = GlToGlTransaction::query()->create([
-            'purpose' => GlToGlTransaction::PURPOSE_EARLY_TERMINATION_REPAYMENT_TOP_UP,
+            'purpose' => GlToGlTransaction::PURPOSE_EARLY_TERMINATION_CONTRACT_TOP_UP,
             'attempt_no' => 1,
             'status' => GlToGlTransaction::STATUS_SUCCESS,
         ]);

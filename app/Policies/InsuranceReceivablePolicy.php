@@ -101,14 +101,6 @@ class InsuranceReceivablePolicy
             && $insuranceReceivable->canRetryInquiry();
     }
 
-    public function submitForApproval(User $user, InsuranceReceivable $insuranceReceivable): bool
-    {
-        return $this->can($user, 'SubmitForApproval')
-            && $this->canAccessRecord($user, $insuranceReceivable)
-            && $insuranceReceivable->isWorkflowOrigin()
-            && ! $insuranceReceivable->isTerminal();
-    }
-
     public function approveApproval(User $user, InsuranceReceivable $insuranceReceivable): bool
     {
         return $this->can($user, 'ApproveApproval')

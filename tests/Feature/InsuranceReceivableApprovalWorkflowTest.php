@@ -7,7 +7,6 @@ use App\Actions\InsuranceReceivable\AutoSubmitInsuranceReceivableForInitialAppro
 use App\Actions\InsuranceReceivable\ConfirmCollectabilityChangeCompletedAction;
 use App\Actions\InsuranceReceivable\RejectInsuranceReceivableApprovalAction;
 use App\Actions\InsuranceReceivable\ReturnInsuranceReceivableApprovalAction;
-use App\Actions\InsuranceReceivable\SubmitInsuranceReceivableForApprovalAction;
 use App\Jobs\RunKolekRpaJob;
 use App\Models\ApprovalRequest;
 use App\Models\ApprovalStep;
@@ -94,19 +93,6 @@ class InsuranceReceivableApprovalWorkflowTest extends TestCase
             ], $result->approvalRequests()->sole()->steps()->orderBy('step_order')->pluck('role_name')->all());
             $this->assertFalse($result->stageLogs()->where('event', 'oper_account_validation_failed')->exists());
         }
-    }
-
-    public function test_manual_initial_submission_accepts_agf_account(): void
-    {
-        $maker = $this->userWithRole('branch_maker', '001');
-        $admin = $this->userWithRole('super_admin', '000');
-        $result = app(SubmitInsuranceReceivableForApprovalAction::class)->handle(
-            $this->receivableFor($maker, ['saving_account_for_loan_repayment' => '0011234567']),
-            $admin,
-        );
-
-        $this->assertSame(InsuranceReceivable::WORKFLOW_STATUS_SUBMITTED, $result->workflow_status);
-        $this->assertSame('0011234567', $result->saving_account_for_loan_repayment);
     }
 
     public function test_only_current_initial_approver_can_act_and_it_waits_for_all_three(): void

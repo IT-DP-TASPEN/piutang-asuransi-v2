@@ -91,7 +91,7 @@ class EarlyTerminationRepaymentPreflightTest extends TestCase
             'completed_at' => now(),
         ]);
         $transaction = GlToGlTransaction::query()->create([
-            'purpose' => GlToGlTransaction::PURPOSE_EARLY_TERMINATION_REPAYMENT_TOP_UP,
+            'purpose' => GlToGlTransaction::PURPOSE_EARLY_TERMINATION_CONTRACT_TOP_UP,
             'insurance_receivable_id' => $receivable->id,
             'early_termination_balance_inquiry_id' => $latest->id,
             'reference_number' => 'ETTOP-SCHEMA',
@@ -586,7 +586,7 @@ class EarlyTerminationRepaymentPreflightTest extends TestCase
     {
         $receivable = $this->receivable();
         GlToGlTransaction::query()->create([
-            'purpose' => GlToGlTransaction::PURPOSE_EARLY_TERMINATION_REPAYMENT_TOP_UP,
+            'purpose' => GlToGlTransaction::PURPOSE_EARLY_TERMINATION_CONTRACT_TOP_UP,
             'insurance_receivable_id' => $receivable->id,
             'reference_number' => 'ETTOP-ONLY',
             'receipt_number' => 'ETTOP-ONLY-R',

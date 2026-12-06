@@ -75,7 +75,6 @@ class RolePermissionSeeder extends Seeder
             })
             ->merge([
                 'RunInquiry:InsuranceReceivable',
-                'SubmitForApproval:InsuranceReceivable',
                 'ApproveApproval:InsuranceReceivable',
                 'RejectApproval:InsuranceReceivable',
                 'ReturnApproval:InsuranceReceivable',

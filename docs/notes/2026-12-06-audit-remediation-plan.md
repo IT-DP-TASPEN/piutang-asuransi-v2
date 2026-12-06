@@ -1,6 +1,6 @@
 # Rencana Perbaikan — Audit End-to-End 2026-12-06
 
-Status: **Fase 1 selesai** (branch `fix/audit-phase-1-receivable-payment`, commit `d4f2980`). **Fase 2 selesai** (branch `fix/audit-phase-2-accounting-validation`, belum di-commit). Fase 3 belum dikerjakan.
+Status: **Fase 1 selesai** (branch `fix/audit-phase-1-receivable-payment`, commit `d4f2980`). **Fase 2 selesai** (branch `fix/audit-phase-2-accounting-validation`, belum di-commit). **Fase 3 selesai** (branch `fix/audit-phase-3-cleanup`, belum di-commit).
 
 ## 1. Ringkasan
 
@@ -51,6 +51,8 @@ Baseline yang wajib tetap hijau: `AccountingValidationInstallmentRepaymentTest`,
 | D10 | Tidak ada API inquiry transaksi berdasarkan reference/jurnal di Core. Bukti posting/tidak = capture manual | User, 2026-12-06 |
 | D11 | Resolve `NOT_POSTED` baru boleh 15 menit setelah attempt dikirim, karena Core bisa masih memproses (kode 07). `POSTED` boleh langsung | User, 2026-12-06 |
 | D12 | Temuan review yang sangat kecil kemungkinannya atau non-deterministik dilepas | User, 2026-12-06 |
+| D13 | Idealnya satu user satu role | User, 2026-12-06 |
+| D14 | Approval Queue bukan satu-satunya pintu approve; halaman detail tetap bisa approve | User, 2026-12-06 |
 
 ## 4. Fase 1 — Jalur pembayaran piutang ✅
 
@@ -124,7 +126,17 @@ Catatan implementasi:
 7. **Retry Inquiry untuk draft yang auto-submit-nya gagal (D6).** Izinkan `canRetryInquiry()` untuk draft/returned `INQUIRY_COMPLETED` tanpa approval aktif.
 8. **Status ET atomik (#4).** Pindahkan `system_status`, `early_termination_executed_at`, dan clear error dari `ExecuteEarlyTerminationJob` ke transaksi sukses di `ExecuteEarlyTerminationAction`, lalu hapus penulisan di job. Stage log boleh tetap di job.
 
-## 6. Fase 3 — Bersih-bersih (tanpa perubahan perilaku)
+## 6. Fase 3 — Bersih-bersih (tanpa perubahan perilaku) ✅
+
+Full suite 324/324. Jumlahnya turun satu karena test submit manual dihapus; akun AGF sudah dicakup test auto-submit.
+
+Catatan implementasi:
+- Test legacy origin sekarang memakai `AutoSubmitInsuranceReceivableForInitialApprovalAction`.
+- Migration `2026_12_06_000002` menghapus permission `SubmitForApproval:InsuranceReceivable` di DB yang sudah di-seed, mengikuti pola `drop_ckpn_journaling`.
+- Index unik lama untuk `early_termination_repayment_top_up` sudah di-drop oleh migration `2026_07_13`. Baris GL lama dengan purpose itu, kalau ada di DB UAT, tidak disentuh.
+- Fixture `EarlyTerminationRepaymentPreflightTest` dan `SecurityAuditRegressionTest` memakai purpose contract top-up.
+- Langkah 6: `ApproveAccountingValidationAction::finishAfterRepayment` dipakai approve AV, Retry Repayment, dan Resolve Repayment.
+
 
 1. Hapus `SubmitInsuranceReceivableForApprovalAction`, policy `submitForApproval`, dan permission `SubmitForApproval:InsuranceReceivable` di seeder. Pindahkan test `InsuranceReceivableApprovalWorkflowTest:103` dan `InsuranceReceivableOriginTest:82` ke `AutoSubmit…`.
 2. Hapus `RecordReceivablePaymentAction` dan test-nya (`ReceivablePaymentTest:~292`).
@@ -136,8 +148,8 @@ Catatan implementasi:
 ## 7. Masih terbuka (tidak memblok Fase 1–2)
 
 1. ~~Recovery auto-submit gagal~~ → diputuskan (D6), masuk Fase 2.
-2. **Multi-role maker+approver.** Setelah D4, risiko uangnya tertutup. Perlu diputuskan apakah tetap mau dilarang di `UserForm`. Cek prod dilakukan oleh user.
-3. **Approval Queue satu-satunya pintu approve (#11)?**
+2. ~~Multi-role maker+approver~~ → diputuskan (D13): idealnya satu user satu role. Belum dipaksakan di `UserForm`; maker-checker D4 tetap menjadi pengaman uangnya.
+3. ~~Approval Queue satu-satunya pintu approve (#11)~~ → diputuskan (D14): tidak. Approve tetap bisa dari halaman detail.
 4. **Delete vs Cancel (#12)** untuk receivable dan claim status change request. Workpaper tidak punya Cancel, jadi Delete di sana tetap.
 
 ## 8. Protokol kerja

@@ -35,7 +35,6 @@ class GlToGlTransactionsTable
             ->filters([
                 SelectFilter::make('purpose')
                     ->options([
-                        GlToGlTransaction::PURPOSE_EARLY_TERMINATION_REPAYMENT_TOP_UP => 'Early termination repayment top up',
                         GlToGlTransaction::PURPOSE_EARLY_TERMINATION_FLAT_SPREAD_TOP_UP => 'Early termination flat spread top up',
                         GlToGlTransaction::PURPOSE_EARLY_TERMINATION_CONTRACT_TOP_UP => 'Early termination contract top up',
                         GlToGlTransaction::PURPOSE_RECEIVABLE_PAYMENT => 'Receivable payment',

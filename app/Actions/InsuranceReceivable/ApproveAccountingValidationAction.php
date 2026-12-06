@@ -38,15 +38,26 @@ class ApproveAccountingValidationAction
         return self::whileLocked($insuranceReceivable, function () use ($insuranceReceivable, $request, $user, $notes): InsuranceReceivable {
             $businessDate = now('Asia/Jakarta')->toDateString();
 
-            $receivable = $this->repaymentAction->handle($insuranceReceivable, $user);
-            $this->postDeathRefundAction->handle(
-                $this->contractOutstandingAction->handle($receivable, $user, $businessDate),
-                $user,
+            $this->finishAfterRepayment(
+                $this->repaymentAction->handle($insuranceReceivable, $user),
+                $request, $user, $notes, $businessDate,
             );
-            $this->approvalService->approveCurrentStep($request->refresh(), $user, $notes);
 
             return $insuranceReceivable->refresh();
         });
+    }
+
+    /**
+     * Once the installment repayment is settled: Contract Outstanding as of the business date, post-death refunds,
+     * then the AV approval step. Shared by approve, Retry Repayment and Resolve Repayment.
+     */
+    public function finishAfterRepayment(InsuranceReceivable $receivable, ApprovalRequest $request, User $user, ?string $notes, string $businessDate): void
+    {
+        $this->postDeathRefundAction->handle(
+            $this->contractOutstandingAction->handle($receivable, $user, $businessDate),
+            $user,
+        );
+        $this->approvalService->approveCurrentStep($request->refresh(), $user, $notes);
     }
 
     /**

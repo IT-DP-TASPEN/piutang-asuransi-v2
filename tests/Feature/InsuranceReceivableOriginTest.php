@@ -4,9 +4,9 @@ namespace Tests\Feature;
 
 use App\Actions\ClaimStatusChangeRequest\CreateAndSubmitClaimStatusChangeFromReceivableAction;
 use App\Actions\InsuranceCoverLetter\GenerateInsuranceCoverLetterAction;
+use App\Actions\InsuranceReceivable\AutoSubmitInsuranceReceivableForInitialApprovalAction;
 use App\Actions\InsuranceReceivable\QueueEarlyTerminationAction;
 use App\Actions\InsuranceReceivable\StoreClaimDocumentAction;
-use App\Actions\InsuranceReceivable\SubmitInsuranceReceivableForApprovalAction;
 use App\Models\BranchOffice;
 use App\Models\ClaimStatus;
 use App\Models\InsuranceReceivable;
@@ -79,7 +79,7 @@ class InsuranceReceivableOriginTest extends TestCase
 
         $this->assertFalse($user->can('update', $legacy));
         $this->assertValidationBlocked(fn () => app(InsuranceReceivableInquiryDispatcher::class)->dispatch($legacy));
-        $this->assertValidationBlocked(fn () => app(SubmitInsuranceReceivableForApprovalAction::class)->handle($legacy, $user));
+        $this->assertValidationBlocked(fn () => app(AutoSubmitInsuranceReceivableForInitialApprovalAction::class)->handle($legacy, $user));
         $this->assertValidationBlocked(fn () => app(QueueEarlyTerminationAction::class)->handle($legacy, $user));
         $this->assertValidationBlocked(fn () => app(StoreClaimDocumentAction::class)->handle($legacy, 1, 'claims/test.pdf', 'test.pdf', $user));
         $this->assertValidationBlocked(fn () => app(GenerateInsuranceCoverLetterAction::class)->handle($legacy, $user, '2026-06-01'));

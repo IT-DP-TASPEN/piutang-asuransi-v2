@@ -34,8 +34,6 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 ])]
 class GlToGlTransaction extends Model
 {
-    public const PURPOSE_EARLY_TERMINATION_REPAYMENT_TOP_UP = 'early_termination_repayment_top_up';
-
     public const PURPOSE_EARLY_TERMINATION_FLAT_SPREAD_TOP_UP = 'early_termination_flat_spread_top_up';
 
     public const PURPOSE_EARLY_TERMINATION_CONTRACT_TOP_UP = 'early_termination_contract_top_up';
@@ -72,7 +70,6 @@ class GlToGlTransaction extends Model
     public static function earlyTerminationTopUpPurposes(): array
     {
         return [
-            self::PURPOSE_EARLY_TERMINATION_REPAYMENT_TOP_UP,
             self::PURPOSE_EARLY_TERMINATION_FLAT_SPREAD_TOP_UP,
             self::PURPOSE_EARLY_TERMINATION_CONTRACT_TOP_UP,
         ];

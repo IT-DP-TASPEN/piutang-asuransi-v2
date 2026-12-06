@@ -27,8 +27,7 @@ class ResolveInstallmentRepaymentAction
     public function __construct(
         private readonly ApprovalService $approvalService,
         private readonly CoreBankingClient $coreBankingClient,
-        private readonly PrepareAccountingValidationContractOutstandingAction $contractOutstandingAction,
-        private readonly ProcessPostDeathAutodebitRefundAction $postDeathRefundAction,
+        private readonly ApproveAccountingValidationAction $approveAccountingValidationAction,
         private readonly InsuranceReceivableStageLogger $stageLogger,
         private readonly CoreTransactionReferenceGenerator $referenceGenerator,
     ) {}
@@ -182,11 +181,9 @@ class ResolveInstallmentRepaymentAction
             });
 
             $businessDate = now('Asia/Jakarta')->toDateString();
-            $this->postDeathRefundAction->handle(
-                $this->contractOutstandingAction->handle($insuranceReceivable->refresh(), $user, $businessDate),
-                $user,
+            $this->approveAccountingValidationAction->finishAfterRepayment(
+                $insuranceReceivable->refresh(), $request, $user, $notes, $businessDate,
             );
-            $this->approvalService->approveCurrentStep($request->refresh(), $user, $notes);
 
             return $insuranceReceivable->refresh();
         } finally {

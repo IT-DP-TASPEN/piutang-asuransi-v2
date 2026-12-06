@@ -29,15 +29,6 @@ class ExecuteEarlyTerminationRepaymentTopUpAction
         private readonly CoreBusinessPayloadComparator $payloadComparator,
     ) {}
 
-    public function handle(
-        InsuranceReceivable $insuranceReceivable,
-        string $amount,
-        ?User $user = null,
-        ?EarlyTerminationBalanceInquiry $balanceInquiry = null,
-    ): GlToGlTransaction {
-        return $this->handleContract($insuranceReceivable, $amount, $user, $balanceInquiry);
-    }
-
     public function handleFlatSpread(
         InsuranceReceivable $insuranceReceivable,
         string $amount,

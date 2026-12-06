@@ -557,7 +557,6 @@ class InsuranceReceivable extends Model
     {
         return $this->hasOne(GlToGlTransaction::class)
             ->ofMany(['id' => 'max'], fn ($query) => $query->whereIn('purpose', [
-                GlToGlTransaction::PURPOSE_EARLY_TERMINATION_REPAYMENT_TOP_UP,
                 GlToGlTransaction::PURPOSE_EARLY_TERMINATION_FLAT_SPREAD_TOP_UP,
                 GlToGlTransaction::PURPOSE_EARLY_TERMINATION_CONTRACT_TOP_UP,
             ]));

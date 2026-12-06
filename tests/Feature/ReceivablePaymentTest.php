@@ -3,7 +3,6 @@
 namespace Tests\Feature;
 
 use App\Actions\ReceivablePayment\ExecuteReceivablePaymentRequestAction;
-use App\Actions\ReceivablePayment\RecordReceivablePaymentAction;
 use App\Actions\ReceivablePayment\SubmitReceivablePaymentRequestAction;
 use App\Filament\Resources\InsuranceReceivables\InsuranceReceivableResource;
 use App\Filament\Resources\InsuranceReceivables\Pages\ViewInsuranceReceivable;
@@ -289,23 +288,13 @@ class ReceivablePaymentTest extends TestCase
         Http::assertSentCount(2);
     }
 
-    public function test_direct_payment_action_policy_and_relation_create_are_blocked(): void
+    public function test_direct_payment_policy_and_relation_create_are_blocked(): void
     {
         $maker = $this->userWithRole('accounting_maker', '000');
         $receivable = $this->receivable();
 
         $this->assertFalse($maker->can('create', ReceivablePayment::class));
         $this->assertContains(ReceivablePaymentsRelationManager::class, InsuranceReceivableResource::getRelations());
-
-        try {
-            app(RecordReceivablePaymentAction::class)->handle($receivable, [
-                'amount' => '100.00',
-                'paid_at' => '2026-07-07',
-            ], $maker);
-
-            $this->fail('Direct payment action should be blocked.');
-        } catch (ValidationException) {
-        }
 
         Livewire::actingAs($maker)
             ->test(ReceivablePaymentsRelationManager::class, [
