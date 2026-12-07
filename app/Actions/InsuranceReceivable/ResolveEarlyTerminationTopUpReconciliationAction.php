@@ -108,7 +108,7 @@ class ResolveEarlyTerminationTopUpReconciliationAction
                     ->lockForUpdate()
                     ->firstOrFail();
 
-                if ($locked->resolution_status !== GlToGlTransaction::RESOLUTION_STATUS_RECONCILIATION_REQUIRED) {
+                if (! $locked->awaitsReconciliation()) {
                     throw ValidationException::withMessages([
                         'reconciliation' => 'Early Termination top up component no longer requires reconciliation.',
                     ]);
@@ -177,7 +177,7 @@ class ResolveEarlyTerminationTopUpReconciliationAction
 
             $transaction = $locked->glToGlTransactions()
                 ->where('purpose', $purpose)
-                ->where('resolution_status', GlToGlTransaction::RESOLUTION_STATUS_RECONCILIATION_REQUIRED)
+                ->awaitingReconciliation()
                 ->lockForUpdate()
                 ->latest('id')
                 ->first();

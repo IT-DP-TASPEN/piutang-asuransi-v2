@@ -9,6 +9,7 @@ use App\Models\InsuranceReceivableInstallmentRepayment;
 use App\Models\User;
 use App\Services\Approval\ApprovalService;
 use App\Services\InsuranceReceivable\InsuranceReceivableStageLogger;
+use App\Services\InsuranceReceivable\PostDeathRefundAssessment;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -17,6 +18,7 @@ class RejectInsuranceReceivableApprovalAction
     public function __construct(
         private readonly ApprovalService $approvalService,
         private readonly InsuranceReceivableStageLogger $stageLogger,
+        private readonly PostDeathRefundAssessment $refundAssessment,
     ) {}
 
     public function handle(InsuranceReceivable $insuranceReceivable, User $user, ?string $notes = null): InsuranceReceivable
@@ -56,25 +58,8 @@ class RejectInsuranceReceivableApprovalAction
                 approvalRequest: $request,
             );
 
-            if ($repayment !== null && $this->repaymentSettledInCore($repayment)) {
-                $journal = $repayment->attempts()->latest('id')->first()?->journal_id;
-
-                $this->stageLogger->log(
-                    receivable: $insuranceReceivable,
-                    event: 'accounting_validation_rejected_after_repayment_posted',
-                    description: "Rejected after the installment repayment of {$repayment->installment_amount} was posted to Core"
-                        .($journal ? " (journal {$journal})" : '')
-                        .'. Follow up the posting, collectability and repayment account in Core/Fincloud manually.',
-                    metadata: [
-                        'installment_repayment_id' => $repayment->id,
-                        'installment_repayment_status' => $repayment->status,
-                        'installment_amount' => $repayment->installment_amount,
-                        'saving_account_number' => $repayment->saving_account_number,
-                        'journal_id' => $journal,
-                    ],
-                    actor: $user,
-                    approvalRequest: $request,
-                );
+            if ($request->workflow_code === ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION) {
+                $this->openFollowUpIfNeeded($insuranceReceivable, $repayment, $user, $request);
             }
 
             return $insuranceReceivable->refresh();
@@ -132,25 +117,61 @@ class RejectInsuranceReceivableApprovalAction
             ]);
         }
 
-        // Rejecting closes Accounting Validation, the only place a declined post-death refund is retried.
-        if ($repayment !== null && $this->repaymentSettledInCore($repayment)
+        // Refunds Core may still be posting must be resolved first. Declined or never-attempted refunds go to the follow-up.
+        if ($request->workflow_code === ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION
             && $insuranceReceivable->glToGlTransactions()
                 ->where('purpose', GlToGlTransaction::PURPOSE_POST_DEATH_AUTODEBIT_REFUND)
+                ->lockForUpdate()
                 ->get()
-                ->contains(fn (GlToGlTransaction $refund): bool => $refund->canRetry())) {
+                ->contains(fn (GlToGlTransaction $refund): bool => ! $refund->isSatisfied() && ! $refund->canRetry())) {
             throw ValidationException::withMessages([
-                'post_death_refund' => 'A post-death refund owed to the heirs has not been paid. Retry it through Accounting Validation before rejecting.',
+                'post_death_refund' => 'A post-death refund outcome in Core is not settled yet. Resolve the refund before rejecting.',
             ]);
         }
 
+        // Its follow-up would list journals that the other receivable's open Core outcome may already cover.
         if ($request->workflow_code === ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION
-            && $insuranceReceivable->postDeathRefundMayHavePosted()) {
+            && InsuranceReceivable::loanHasUnsettledCoreOutcome((string) $insuranceReceivable->loan_account_number, $insuranceReceivable->id)) {
             throw ValidationException::withMessages([
-                'post_death_refund' => 'A post-death refund already reached Core. Finish Accounting Validation or resolve the refund instead.',
+                'post_death_refund' => 'Another receivable of this loan has a Core posting (refund or installment repayment) that is not settled. Resolve it there before rejecting.',
             ]);
         }
 
         return $repayment;
+    }
+
+    /**
+     * Rejecting ends Accounting Validation, the only place refunds are posted. Whatever is still owed to the debtor, or a
+     * bank installment already posted, is handed to Accounting as an open follow-up (read-only assessment, no Core call).
+     */
+    private function openFollowUpIfNeeded(InsuranceReceivable $receivable, ?InsuranceReceivableInstallmentRepayment $repayment, User $user, ApprovalRequest $request): void
+    {
+        $assessment = $this->refundAssessment->assess($receivable);
+        $installment = $repayment !== null && $this->repaymentSettledInCore($repayment) ? [
+            'id' => $repayment->id,
+            'status' => $repayment->status,
+            'amount' => (string) $repayment->installment_amount,
+            'saving_account_number' => $repayment->saving_account_number,
+            'journal_id' => $repayment->attempts()->latest('id')->first()?->journal_id,
+        ] : null;
+
+        if ($installment === null && $assessment['assessed'] && $assessment['owed'] === [] && $assessment['reconcile'] === []) {
+            return;
+        }
+
+        $this->stageLogger->log(
+            receivable: $receivable,
+            event: InsuranceReceivable::EVENT_ACCOUNTING_FOLLOW_UP_OPENED,
+            description: collect([
+                $installment === null ? null : "Installment repayment of {$installment['amount']} was posted to Core (journal ".($installment['journal_id'] ?? 'unknown').').',
+                $assessment['assessed'] ? null : 'Post-death refunds were not assessed: no TRS repayment history for this loan is on file.',
+                $assessment['owed'] === [] ? null : 'Post-death refunds owed: '.collect($assessment['owed'])->map(fn (array $owed): string => "{$owed['journal_number']} ({$owed['payment_date']}, {$owed['amount']})")->join(', ').'.',
+                $assessment['reconcile'] === [] ? null : count($assessment['reconcile']).' item(s) need reconciliation.',
+            ])->filter()->join(' '),
+            metadata: [...$assessment, 'installment_repayment' => $installment],
+            actor: $user,
+            approvalRequest: $request,
+        );
     }
 
     private function repaymentSettledInCore(InsuranceReceivableInstallmentRepayment $repayment): bool

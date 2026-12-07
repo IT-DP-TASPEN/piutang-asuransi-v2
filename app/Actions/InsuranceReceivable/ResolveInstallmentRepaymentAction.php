@@ -294,9 +294,10 @@ class ResolveInstallmentRepaymentAction
                 ->firstOrFail();
 
             if (! in_array($locked->status, [
+                InsuranceReceivableInstallmentRepayment::STATUS_PROCESSING,
                 InsuranceReceivableInstallmentRepayment::STATUS_UNKNOWN_TIMEOUT,
                 InsuranceReceivableInstallmentRepayment::STATUS_RECONCILIATION_REQUIRED,
-            ], true)) {
+            ], true) || ! $locked->canResolve()) {
                 throw ValidationException::withMessages([
                     'outcome' => 'Only a repayment whose Core outcome is unknown can be resolved as not posted.',
                 ]);

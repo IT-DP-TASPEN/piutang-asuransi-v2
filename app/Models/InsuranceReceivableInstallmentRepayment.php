@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\CoreOutcomeResolution;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -107,7 +108,10 @@ class InsuranceReceivableInstallmentRepayment extends Model
 
     public function canResolve(): bool
     {
-        return in_array($this->status, self::resolvableStatuses(), true);
+        return in_array($this->status, self::resolvableStatuses(), true)
+            // Stuck in flight (the process died mid-call): resolvable with evidence once Core has settled (D11).
+            || ($this->status === self::STATUS_PROCESSING
+                && $this->updated_at?->lte(now()->subMinutes(CoreOutcomeResolution::SETTLE_MINUTES)) === true);
     }
 
     /**

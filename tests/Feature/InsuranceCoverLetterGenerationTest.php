@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Actions\InsuranceCoverLetter\GenerateInsuranceCoverLetterAction;
 use App\Contracts\InsuranceCoverLetterPdfRenderer;
+use App\Filament\Resources\InsuranceReceivables\Pages\ViewInsuranceReceivable;
+use App\Filament\Resources\InsuranceReceivables\RelationManagers\InsuranceCoverLettersRelationManager;
 use App\Models\BranchOffice;
 use App\Models\InsuranceCompany;
 use App\Models\InsuranceCoverLetter;
@@ -16,9 +18,11 @@ use Database\Seeders\ClaimStatusSeeder;
 use Database\Seeders\InsuranceCompanySeeder;
 use Database\Seeders\InsuranceCoverLetterSettingSeeder;
 use Database\Seeders\RolePermissionSeeder;
+use Filament\Actions\Testing\TestAction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -169,6 +173,21 @@ class InsuranceCoverLetterGenerationTest extends TestCase
             $this->receivableFor('TASPEN LIFE', ['workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_REJECTED]),
             User::factory()->create(),
         );
+    }
+
+    public function test_rejected_receivable_keeps_pdf_recovery_for_its_existing_letter(): void
+    {
+        $this->seedDependencies(withRoles: true);
+        Storage::fake('local');
+        $user = User::factory()->create();
+        $user->assignRole('super_admin');
+        $receivable = $this->receivableFor('TASPEN LIFE');
+        app(GenerateInsuranceCoverLetterAction::class)->handle($receivable, $user);
+        $receivable->forceFill(['workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_REJECTED])->save();
+
+        Livewire::actingAs($user)
+            ->test(InsuranceCoverLettersRelationManager::class, ['ownerRecord' => $receivable, 'pageClass' => ViewInsuranceReceivable::class])
+            ->assertActionVisible(TestAction::make('generate')->table());
     }
 
     public function test_missing_template_returns_clear_validation_error(): void

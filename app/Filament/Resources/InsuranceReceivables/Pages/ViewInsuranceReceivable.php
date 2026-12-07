@@ -8,6 +8,7 @@ use App\Actions\ClaimStatusChangeRequest\RejectClaimStatusChangeRequestAction;
 use App\Actions\ClaimStatusChangeRequest\ReturnClaimStatusChangeRequestAction;
 use App\Actions\InsuranceReceivable\ApproveInsuranceReceivableApprovalAction;
 use App\Actions\InsuranceReceivable\CancelInsuranceReceivableAction;
+use App\Actions\InsuranceReceivable\CloseAccountingFollowUpAction;
 use App\Actions\InsuranceReceivable\ConfirmCollectabilityChangeCompletedAction;
 use App\Actions\InsuranceReceivable\QueueEarlyTerminationAction;
 use App\Actions\InsuranceReceivable\RejectInsuranceReceivableApprovalAction;
@@ -30,10 +31,13 @@ use App\Models\InsuranceReceivableInstallmentRepayment;
 use App\Models\User;
 use App\Services\Approval\ApprovalService;
 use App\Services\InsuranceReceivable\InsuranceReceivableInquiryDispatcher;
+use App\Services\InsuranceReceivable\PostDeathRefundAssessment;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\EditAction;
+use Filament\Forms\Components\Checkbox;
 use Filament\Forms\Components\FileUpload;
+use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
@@ -71,6 +75,7 @@ class ViewInsuranceReceivable extends ViewRecord
                 $this->cancelReceivableAction(),
                 $this->retryEarlyTerminationAction(),
                 $this->resolveEarlyTerminationTopUpReconciliationAction(),
+                $this->closeAccountingFollowUpAction(),
                 $this->submitManualEarlyTerminationConfirmationAction(),
                 $this->resolveEarlyTerminationAction(),
                 $this->resolveEarlyTerminationNotPostedAction(),
@@ -373,7 +378,7 @@ class ViewInsuranceReceivable extends ViewRecord
                     ->label('Component')
                     ->options(fn (): array => $this->getRecord()
                         ->glToGlTransactions()
-                        ->where('resolution_status', GlToGlTransaction::RESOLUTION_STATUS_RECONCILIATION_REQUIRED)
+                        ->awaitingReconciliation()
                         ->whereIn('purpose', InsuranceReceivable::reconcilableGlPurposes())
                         ->oldest('id')
                         ->get()
@@ -425,6 +430,67 @@ class ViewInsuranceReceivable extends ViewRecord
                         ->send();
                 }
             });
+    }
+
+    private function closeAccountingFollowUpAction(): Action
+    {
+        return Action::make('closeAccountingFollowUp')
+            ->label('Close Accounting Follow-up')
+            ->color('warning')
+            ->modalDescription('Settle every listed journal in Core first: refunded manually (with its Core reference) or not required. Upload the evidence. Journals closed here are never refunded again for this loan.')
+            ->visible(fn (): bool => auth()->user()?->can('closeAccountingFollowUp', $this->getRecord()) ?? false)
+            ->fillForm(function (): array {
+                // One row per listed journal not yet settled for the loan; Accounting may add journals it settled besides these.
+                return ['dispositions' => CloseAccountingFollowUpAction::listedJournals($this->openedFollowUp())
+                    ->diff(app(PostDeathRefundAssessment::class)->settledJournals($this->getRecord()))
+                    ->map(fn (string $journal): array => ['journal_number' => $journal])->values()->all()];
+            })
+            ->form([
+                Repeater::make('dispositions')
+                    ->schema([
+                        TextInput::make('journal_number')->required()->maxLength(255),
+                        Select::make('disposition')
+                            ->options([
+                                CloseAccountingFollowUpAction::DISPOSITION_REFUNDED_MANUALLY => 'Refunded manually',
+                                CloseAccountingFollowUpAction::DISPOSITION_NOT_REQUIRED => 'Not required',
+                            ])
+                            ->live()
+                            ->required(),
+                        TextInput::make('core_reference')
+                            ->label('Core reference of the manual refund')
+                            ->required(fn ($get): bool => $get('disposition') === CloseAccountingFollowUpAction::DISPOSITION_REFUNDED_MANUALLY)
+                            ->maxLength(255),
+                    ])
+                    ->columns(3)
+                    ->defaultItems(0),
+                Checkbox::make('nothing_owed_confirmed')
+                    ->label('I checked Core: no post-death payment needed a refund')
+                    ->visible(fn (): bool => ($this->openedFollowUp()['assessed'] ?? true) === false),
+                $this->coreCaptureUpload(CloseAccountingFollowUpAction::CAPTURE_DIRECTORY)->label('Evidence'),
+                Textarea::make('notes')->required()->maxLength(65535),
+            ])
+            ->action(function (array $data): void {
+                $user = auth()->user();
+
+                if (! $user instanceof User) {
+                    abort(403);
+                }
+
+                app(CloseAccountingFollowUpAction::class)->handle(
+                    $this->getRecord(), $user, $data['notes'], $this->coreCapturePath($data), array_values($data['dispositions'] ?? []), (bool) ($data['nothing_owed_confirmed'] ?? false),
+                );
+                $this->record = $this->getRecord()->refresh();
+
+                Notification::make()->success()->title('Accounting follow-up closed')->send();
+            });
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function openedFollowUp(): array
+    {
+        return $this->getRecord()->stageLogs()->where('event', InsuranceReceivable::EVENT_ACCOUNTING_FOLLOW_UP_OPENED)->first()?->metadata ?? [];
     }
 
     private function submitManualEarlyTerminationConfirmationAction(): Action
@@ -739,6 +805,8 @@ class ViewInsuranceReceivable extends ViewRecord
         $canResolveEarlyTerminationTopUpReconciliation = ($user?->can('reconcileEarlyTerminationTopUp', $record) ?? false)
             && $record->canReconcileEarlyTerminationTopUp();
 
+        $canCloseAccountingFollowUp = $user?->can('closeAccountingFollowUp', $record) ?? false;
+
         $canRetryInstallmentRepayment = ($user?->can('retryInstallmentRepayment', $record) ?? false)
             && $record->canRetryInstallmentRepayment();
 
@@ -755,6 +823,7 @@ class ViewInsuranceReceivable extends ViewRecord
             || $canCancel
             || $canRetryEarlyTermination
             || $canResolveEarlyTerminationTopUpReconciliation
+            || $canCloseAccountingFollowUp
             || $canSubmitManualEarlyTerminationConfirmation
             || $canResolveEarlyTermination
             || (($user?->can('confirmCollectabilityChange', $record) ?? false)

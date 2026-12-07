@@ -5,28 +5,27 @@ namespace App\Actions\InsuranceReceivable;
 use App\Models\ApiIntegrationLog;
 use App\Models\GlToGlTransaction;
 use App\Models\InsuranceReceivable;
-use App\Models\InsuranceReceivableInstallmentRepaymentAttempt;
 use App\Models\User;
-use App\Services\ContractOutstanding\ContractOutstandingClient;
-use App\Services\InsuranceReceivable\OperRepaymentAccount;
-use Brick\Math\BigDecimal;
+use App\Services\InsuranceReceivable\PostDeathRefundAssessment;
 use Illuminate\Validation\ValidationException;
 
 /**
- * The debtor's obligation ends on the date of death, so every loan payment posted on or after it
- * goes back to the debtor's saving account through the product's LSA GL. Payments funded by our
- * own OPER installment repayment are excluded by their Core journal id.
+ * Posts the refunds {@see PostDeathRefundAssessment} finds owed, through the product's LSA GL to the debtor's saving account.
  */
 class ProcessPostDeathAutodebitRefundAction
 {
     public function __construct(
-        private readonly ContractOutstandingClient $contractOutstandingClient,
+        private readonly PostDeathRefundAssessment $assessment,
         private readonly ExecuteEarlyTerminationRepaymentTopUpAction $glAction,
-        private readonly OperRepaymentAccount $operAccount,
     ) {}
 
     public function handle(InsuranceReceivable $receivable, User $user): void
     {
+        // Accounting is settling this loan's refunds by hand for a rejected receivable; posting here could pay twice.
+        if (InsuranceReceivable::loanHasOpenAccountingFollowUp((string) $receivable->loan_account_number, $receivable->id)) {
+            $this->fail('Another receivable of this loan has an open Accounting follow-up; close it before refunding post-death payments.');
+        }
+
         if ($receivable->date_of_death === null) {
             return;
         }
@@ -37,6 +36,10 @@ class ProcessPostDeathAutodebitRefundAction
             $this->fail('Contract Outstanding response is required to check post-death payments.');
         }
 
+        if (InsuranceReceivable::loanHasUnsettledCoreOutcome((string) $receivable->loan_account_number, $receivable->id)) {
+            $this->fail('Another receivable of this loan has a Core posting (refund or installment repayment) that is not settled; resolve it there before refunding post-death payments.');
+        }
+
         // A refund Core may still be processing blocks AV even when the refreshed history no longer lists its journal.
         if ($receivable->glToGlTransactions()
             ->where('purpose', GlToGlTransaction::PURPOSE_POST_DEATH_AUTODEBIT_REFUND)
@@ -45,18 +48,14 @@ class ProcessPostDeathAutodebitRefundAction
             $this->fail('A post-death refund awaits reconciliation; resolve it before completing Accounting Validation.');
         }
 
-        $deathDate = $receivable->date_of_death->toDateString();
-        $ownJournals = $this->ownRepaymentJournals($receivable);
-        $payments = collect($this->contractOutstandingClient->repaymentHistoryFromLog($log))
-            ->filter(fn (array $payment): bool => $payment['payment_date'] >= $deathDate
-                && ! in_array($payment['journal_number'], $ownJournals, true));
+        $assessment = $this->assessment->assess($receivable, $log);
 
-        if ($payments->isEmpty()) {
-            return;
+        if (in_array(PostDeathRefundAssessment::RECONCILE_REVERSAL, array_column($assessment['reconcile'], 'reason'), true)) {
+            $this->fail('Post-death repayment history contains a reversal; reconcile the refund manually.');
         }
 
-        if ($payments->contains(fn (array $payment): bool => BigDecimal::of($payment['total_payment'])->isNegative())) {
-            $this->fail('Post-death repayment history contains a reversal; reconcile the refund manually.');
+        if ($assessment['owed'] === []) {
+            return;
         }
 
         $trxType = trim((string) $receivable->contract_outstanding_trx_type);
@@ -65,19 +64,17 @@ class ProcessPostDeathAutodebitRefundAction
             $this->fail('Post-death refund requires a mapped LSA transaction type.');
         }
 
-        $destAccount = $this->savingAccount($receivable);
+        if ($assessment['destination_saving_account'] === null) {
+            $this->fail('Debtor saving account is unknown; post-death refund needs manual handling.');
+        }
 
-        foreach ($payments as $payment) {
-            if (BigDecimal::of($payment['total_payment'])->isZero()) {
-                continue;
-            }
-
+        foreach ($assessment['owed'] as $payment) {
             $transaction = $this->glAction->handlePostDeathAutodebitRefund(
                 insuranceReceivable: $receivable,
                 journalNumber: $payment['journal_number'],
-                amount: $payment['total_payment'],
+                amount: $payment['amount'],
                 trxType: $trxType,
-                destAccount: $destAccount,
+                destAccount: $assessment['destination_saving_account'],
                 user: $user,
             );
 
@@ -85,40 +82,6 @@ class ProcessPostDeathAutodebitRefundAction
                 $this->fail("Post-death refund for journal {$payment['journal_number']} did not post: ".($transaction->response_description ?: $transaction->status).'.');
             }
         }
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function ownRepaymentJournals(InsuranceReceivable $receivable): array
-    {
-        return InsuranceReceivableInstallmentRepaymentAttempt::query()
-            // Every receivable of this loan: a rejected earlier one may have paid an installment from the bank OPER.
-            ->whereHas('repayment', fn ($query) => $query->where(fn ($query) => $query
-                ->where('insurance_receivable_id', $receivable->id)
-                ->orWhere('account_number', trim((string) $receivable->loan_account_number))))
-            ->get()
-            ->map(fn (InsuranceReceivableInstallmentRepaymentAttempt $attempt): ?string => $attempt->journal_id)
-            ->filter()
-            ->values()
-            ->all();
-    }
-
-    private function savingAccount(InsuranceReceivable $receivable): string
-    {
-        $original = trim((string) $receivable->original_saving_account_for_loan_repayment);
-
-        if ($original !== '') {
-            return $original;
-        }
-
-        $current = trim((string) $receivable->saving_account_for_loan_repayment);
-
-        if ($current !== '' && ! $this->operAccount->matches($receivable)) {
-            return $current;
-        }
-
-        $this->fail('Debtor saving account is unknown; post-death refund needs manual handling.');
     }
 
     private function fail(string $message): never

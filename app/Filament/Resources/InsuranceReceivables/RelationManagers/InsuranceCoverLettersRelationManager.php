@@ -47,7 +47,8 @@ class InsuranceCoverLettersRelationManager extends RelationManager
                     ->icon(Heroicon::OutlinedDocumentText)
                     ->visible(fn (): bool => $this->getOwnerRecord() instanceof InsuranceReceivable
                         && $this->getOwnerRecord()->isWorkflowOrigin()
-                        && ! $this->getOwnerRecord()->isTerminal()
+                        // Rejected/cancelled: no new letter, but an existing one can still have its PDF re-rendered.
+                        && (! $this->getOwnerRecord()->isTerminal() || $this->getOwnerRecord()->insuranceCoverLetters()->exists())
                         && (auth()->user()?->can('Generate:InsuranceCoverLetter') ?? false))
                     ->disabled(fn (): bool => blank($this->getOwnerRecord()->contract_outstanding_amount))
                     ->tooltip(fn (): ?string => blank($this->getOwnerRecord()->contract_outstanding_amount)

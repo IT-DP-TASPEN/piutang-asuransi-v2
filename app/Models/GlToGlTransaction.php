@@ -2,7 +2,9 @@
 
 namespace App\Models;
 
+use App\Support\CoreOutcomeResolution;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -84,6 +86,27 @@ class GlToGlTransaction extends Model
                     self::RESOLUTION_STATUS_RESOLVED,
                     self::RESOLUTION_STATUS_RESOLVED_MANUALLY,
                 ], true));
+    }
+
+    /**
+     * Unknown Core outcome, or an attempt left pending (the process died mid-call) once Core has settled (D11).
+     */
+    public function scopeAwaitingReconciliation(Builder $query): void
+    {
+        $query->where(fn (Builder $query) => $query
+            ->where('resolution_status', self::RESOLUTION_STATUS_RECONCILIATION_REQUIRED)
+            ->orWhere(fn (Builder $query) => $query
+                ->where('status', self::STATUS_PENDING)
+                ->whereNull('resolution_status')
+                ->where('created_at', '<=', now()->subMinutes(CoreOutcomeResolution::SETTLE_MINUTES))));
+    }
+
+    public function awaitsReconciliation(): bool
+    {
+        return $this->resolution_status === self::RESOLUTION_STATUS_RECONCILIATION_REQUIRED
+            || ($this->status === self::STATUS_PENDING
+                && $this->resolution_status === null
+                && $this->created_at?->lte(now()->subMinutes(CoreOutcomeResolution::SETTLE_MINUTES)) === true);
     }
 
     public function canRetry(): bool

@@ -10,7 +10,6 @@ use App\Filament\Resources\InsuranceReceivables\Pages\ViewInsuranceReceivable;
 use App\Models\ApiIntegrationLog;
 use App\Models\ApprovalRequest;
 use App\Models\BranchOffice;
-use App\Models\GlToGlTransaction;
 use App\Models\InsuranceReceivable;
 use App\Models\InsuranceReceivableInstallmentRepayment;
 use App\Models\User;
@@ -349,9 +348,9 @@ class AccountingValidationInstallmentRepaymentTest extends TestCase
         $result = app(RejectInsuranceReceivableApprovalAction::class)->handle($receivable, $approver, 'Contract Outstanding is zero.');
 
         $this->assertSame(InsuranceReceivable::WORKFLOW_STATUS_REJECTED, $result->workflow_status);
-        $log = $result->stageLogs()->where('event', 'accounting_validation_rejected_after_repayment_posted')->sole();
+        $log = $result->stageLogs()->where('event', 'accounting_follow_up_opened')->sole();
         $this->assertStringContainsString('J-REPAY-1', $log->description);
-        $this->assertSame('J-REPAY-1', $log->metadata['journal_id']);
+        $this->assertSame('J-REPAY-1', $log->metadata['installment_repayment']['journal_id']);
     }
 
     public function test_contract_outstanding_above_fincloud_outstanding_blocks_before_posting(): void
@@ -376,34 +375,6 @@ class AccountingValidationInstallmentRepaymentTest extends TestCase
         }
 
         Http::assertNotSent(fn (Request $request): bool => $request->url() === 'http://core.test/loan/repayment/');
-    }
-
-    public function test_settled_repayment_reject_is_blocked_while_a_refund_is_still_owed(): void
-    {
-        [$receivable, $approver] = $this->accountingValidationReceivable();
-        $receivable->installmentRepayment()->create([
-            'account_number' => $receivable->loan_account_number,
-            'branch_code' => '001',
-            'installment_amount' => '1500.00',
-            'loan_outstanding_before' => '10000.00',
-            'date_of_death' => '2026-06-14',
-            'status' => InsuranceReceivableInstallmentRepayment::STATUS_EXECUTED,
-        ]);
-        GlToGlTransaction::query()->create([
-            'insurance_receivable_id' => $receivable->id,
-            'purpose' => GlToGlTransaction::PURPOSE_POST_DEATH_AUTODEBIT_REFUND,
-            'attempt_no' => 1,
-            'status' => GlToGlTransaction::STATUS_FAILED,
-        ]);
-
-        try {
-            app(RejectInsuranceReceivableApprovalAction::class)->handle($receivable, $approver, 'Contract Outstanding is zero.');
-            $this->fail('A refund still owed to the heirs must block the reject.');
-        } catch (ValidationException $exception) {
-            $this->assertArrayHasKey('post_death_refund', $exception->errors());
-        }
-
-        $this->assertSame(InsuranceReceivable::WORKFLOW_STATUS_ACCOUNTING_VALIDATION, $receivable->refresh()->workflow_status);
     }
 
     public function test_successful_post_with_unchanged_outstanding_requires_resolve_not_retry(): void

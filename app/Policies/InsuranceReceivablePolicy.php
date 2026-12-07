@@ -142,6 +142,18 @@ class InsuranceReceivablePolicy
             && $insuranceReceivable->canReconcileEarlyTerminationTopUp();
     }
 
+    public function closeAccountingFollowUp(User $user, InsuranceReceivable $insuranceReceivable): bool
+    {
+        return $this->can($user, 'CloseAccountingFollowUp')
+            && $this->canAccessRecord($user, $insuranceReceivable)
+            && $insuranceReceivable->isWorkflowOrigin()
+            && $insuranceReceivable->hasOpenAccountingFollowUp()
+            // Maker-checker as in AV: whoever submitted AV does not decide what is owed to the debtor (super_admin exempt, D9).
+            && ($user->hasRole('super_admin') || $insuranceReceivable->stageLogs()
+                ->where('event', InsuranceReceivable::EVENT_ACCOUNTING_FOLLOW_UP_OPENED)
+                ->first()?->approvalRequest?->submitted_by !== $user->id);
+    }
+
     public function retryInstallmentRepayment(User $user, InsuranceReceivable $insuranceReceivable): bool
     {
         return $this->can($user, 'RetryInstallmentRepayment')

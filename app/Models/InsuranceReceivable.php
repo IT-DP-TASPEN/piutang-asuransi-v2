@@ -6,6 +6,7 @@ use App\Data\ClaimDocuments\ClaimDocumentChecklistItem;
 use App\Jobs\RunKolekRpaJob;
 use Database\Factories\InsuranceReceivableFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -66,6 +67,10 @@ class InsuranceReceivable extends Model
     public const ORIGIN_TYPE_LEGACY = 'legacy';
 
     public const ORIGIN_TYPE_WORKFLOW = 'workflow';
+
+    public const EVENT_ACCOUNTING_FOLLOW_UP_OPENED = 'accounting_follow_up_opened';
+
+    public const EVENT_ACCOUNTING_FOLLOW_UP_CLOSED = 'accounting_follow_up_closed';
 
     public const WORKFLOW_STATUS_DRAFT = 'draft';
 
@@ -326,6 +331,56 @@ class InsuranceReceivable extends Model
             && $this->workflow_status !== self::WORKFLOW_STATUS_MANUAL_EARLY_TERMINATION_PENDING;
     }
 
+    /**
+     * Rejected in Accounting Validation with money still to settle by hand (refunds, an installment posted from OPER).
+     */
+    public function scopeAccountingFollowUpOpen(Builder $query): void
+    {
+        $query->whereHas('stageLogs', fn (Builder $query) => $query->where('event', self::EVENT_ACCOUNTING_FOLLOW_UP_OPENED))
+            ->whereDoesntHave('stageLogs', fn (Builder $query) => $query->where('event', self::EVENT_ACCOUNTING_FOLLOW_UP_CLOSED));
+    }
+
+    public function hasOpenAccountingFollowUp(): bool
+    {
+        return self::query()->whereKey($this->getKey())->accountingFollowUpOpen()->exists();
+    }
+
+    public static function loanHasOpenAccountingFollowUp(string $loanAccountNumber, ?int $exceptId = null): bool
+    {
+        return self::query()
+            ->where('loan_account_number', trim($loanAccountNumber))
+            ->when($exceptId !== null, fn (Builder $query) => $query->whereKeyNot($exceptId))
+            ->accountingFollowUpOpen()
+            ->exists();
+    }
+
+    /**
+     * Another receivable of the loan has a Core posting whose outcome is not settled: a refund that may have paid a
+     * journal, or a bank OPER installment whose journal is not known yet. Until it is resolved, this loan's post-death
+     * payments cannot be classified safely (refunded twice, or the bank's own installment paid to the debtor).
+     */
+    public static function loanHasUnsettledCoreOutcome(string $loanAccountNumber, int $exceptId): bool
+    {
+        $loan = trim($loanAccountNumber);
+
+        return InsuranceReceivableInstallmentRepayment::query()
+            ->where('account_number', $loan)
+            ->where('insurance_receivable_id', '!=', $exceptId)
+            ->whereIn('status', [
+                InsuranceReceivableInstallmentRepayment::STATUS_PROCESSING,
+                InsuranceReceivableInstallmentRepayment::STATUS_UNKNOWN_TIMEOUT,
+                InsuranceReceivableInstallmentRepayment::STATUS_RECONCILIATION_REQUIRED,
+                InsuranceReceivableInstallmentRepayment::STATUS_VERIFICATION_FAILED_AFTER_EXECUTION,
+            ])
+            ->exists()
+            || GlToGlTransaction::query()
+                ->where('purpose', GlToGlTransaction::PURPOSE_POST_DEATH_AUTODEBIT_REFUND)
+                ->where('insurance_receivable_id', '!=', $exceptId)
+                ->whereHas('insuranceReceivable', fn (Builder $query) => $query->where('loan_account_number', $loan))
+                ->get()
+                ->contains(fn (GlToGlTransaction $refund): bool => ! $refund->isSatisfied() && ! $refund->canRetry());
+    }
+
     public function canReconcileEarlyTerminationTopUp(): bool
     {
         if ($this->isLegacyOrigin() || $this->isTerminal()) {
@@ -334,7 +389,7 @@ class InsuranceReceivable extends Model
 
         return $this->glToGlTransactions()
             ->whereIn('purpose', self::reconcilableGlPurposes())
-            ->where('resolution_status', GlToGlTransaction::RESOLUTION_STATUS_RECONCILIATION_REQUIRED)
+            ->awaitingReconciliation()
             ->exists();
     }
 

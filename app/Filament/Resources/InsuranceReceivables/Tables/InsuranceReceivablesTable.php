@@ -6,8 +6,10 @@ use App\Models\InsuranceReceivable;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 
 class InsuranceReceivablesTable
 {
@@ -87,6 +89,9 @@ class InsuranceReceivablesTable
                 SelectFilter::make('system_status')
                     ->label('System status')
                     ->options(InsuranceReceivable::systemStatusOptions()),
+                Filter::make('accounting_follow_up_open')
+                    ->label('Accounting follow-up open')
+                    ->query(fn (Builder $query): Builder => $query->accountingFollowUpOpen()),
             ])
             ->recordActions([
                 ViewAction::make(),
