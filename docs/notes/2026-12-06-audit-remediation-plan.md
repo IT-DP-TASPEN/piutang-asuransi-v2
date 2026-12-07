@@ -1,6 +1,6 @@
 # Rencana Perbaikan — Audit End-to-End 2026-12-06
 
-Status: **Fase 1–3 selesai dan di-commit**, ditambah lanjutan AV 2026-12-07. Semua sudah di-merge (fast-forward) ke `pre-prod` lokal pada 2026-12-07 di `804ff97`, full suite 352/352. **Belum di-push.**
+Status: **Fase 1–3 selesai dan di-commit**, ditambah lanjutan AV 2026-12-07. Semua sudah di-merge (fast-forward) ke `pre-prod` dan di-push ke `origin/pre-prod` pada 2026-12-07, full suite 352/352. Branch `fix/*` sudah dihapus.
 
 | Bagian | Branch | Commit |
 |---|---|---|
