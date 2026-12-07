@@ -323,6 +323,23 @@ class CkpnWorkpaperAndAdjustmentTest extends TestCase
         $this->assertNotNull($workpaper->approved_at);
     }
 
+    public function test_empty_branch_workpaper_can_be_submitted_and_approved(): void
+    {
+        // Create All Branch Workpapers makes one per branch, and the nominative export needs every one approved.
+        $this->seedDependencies();
+        $maker = $this->userWithRole('accounting_maker', '000');
+        $approver = $this->userWithRole('accounting_approver', '000');
+        $branch = BranchOffice::query()->where('branch_code', '001')->firstOrFail();
+        $workpaper = CkpnWorkpaper::query()->create(['period' => '2026-06-30', 'branch_office_id' => $branch->id]);
+        $workpaper = app(GenerateMonthlyCkpnWorkpaperAction::class)->handle($workpaper);
+        $this->assertSame(0, $workpaper->items()->count());
+
+        $workpaper = app(SubmitCkpnWorkpaperAction::class)->handle($workpaper, $maker);
+        $workpaper = app(ApproveCkpnWorkpaperAction::class)->handle($workpaper, $approver);
+
+        $this->assertSame(CkpnWorkpaper::STATUS_APPROVED, $workpaper->status);
+    }
+
     public function test_rejected_and_returned_workpapers_can_be_resubmitted_on_same_record(): void
     {
         $this->seedDependencies();
@@ -1216,20 +1233,6 @@ class CkpnWorkpaperAndAdjustmentTest extends TestCase
 
         $this->assertSame(CkpnWorkpaper::STATUS_GENERATED, $workpaper->status);
         $this->assertSame(1, $workpaper->items()->count());
-    }
-
-    public function test_submit_is_blocked_without_generated_items(): void
-    {
-        $this->seedDependencies();
-        $maker = $this->userWithRole('accounting_maker', '000');
-        $workpaper = CkpnWorkpaper::query()->create([
-            'period' => '2026-04-01',
-            'status' => CkpnWorkpaper::STATUS_GENERATED,
-        ]);
-
-        $this->expectException(ValidationException::class);
-
-        app(SubmitCkpnWorkpaperAction::class)->handle($workpaper, $maker);
     }
 
     private function seedDependencies(): void

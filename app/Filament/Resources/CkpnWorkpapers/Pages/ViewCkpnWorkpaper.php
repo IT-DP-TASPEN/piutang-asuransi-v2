@@ -236,7 +236,6 @@ class ViewCkpnWorkpaper extends ViewRecord
     {
         return (auth()->user()?->can('submit', $this->workpaper()) ?? false)
             && in_array($this->workpaper()->status, CkpnWorkpaper::submittableStatuses(), true)
-            && $this->workpaper()->items()->exists()
             && ! $this->workpaper()
                 ->approvalRequests()
                 ->where('workflow_code', ApprovalRequest::WORKFLOW_MONTHLY_CKPN_WORKPAPER)

@@ -89,6 +89,23 @@ class CkpnNominativeExportTest extends TestCase
         $this->assertEquals(['TOTAL', 2, 1778.27, 100.0, 300.60, 200.60], [$summary[3][0], $summary[3][2], $summary[3][3], $summary[3][4], $summary[3][5], $summary[3][6]]);
     }
 
+    public function test_nominative_includes_approved_empty_branch_workpaper(): void
+    {
+        $this->seedDependencies();
+        $user = $this->userWithRole('accounting_maker', '000');
+        $this->item($this->workpaper(CkpnWorkpaper::STATUS_APPROVED, '001'));
+        $empty = $this->workpaper(CkpnWorkpaper::STATUS_APPROVED, '002');
+        $empty->forceFill(['total_receivable_amount' => '0', 'total_effective_ckpn_amount' => '0', 'total_ckpn_amount' => '0'])->save();
+        $previous = $this->workpaper(CkpnWorkpaper::STATUS_APPROVED, '002', '2026-05-31');
+        $previous->forceFill(['total_effective_ckpn_amount' => '40.00'])->save();
+
+        [$items, $summary] = $this->sheets(app(ExportCkpnNominativeAction::class)->handle('2026-06-15', $user));
+
+        $this->assertCount(2, $items);
+        // The empty branch still journals the reversal of last period's CKPN.
+        $this->assertEquals(['002', 0, 0.0, 40.0, 0.0, -40.0], [$summary[2][0], $summary[2][2], $summary[2][3], $summary[2][4], $summary[2][5], $summary[2][6]]);
+    }
+
     public function test_nominative_requires_every_workpaper_approved_and_no_pending_adjustment(): void
     {
         $this->seedDependencies();

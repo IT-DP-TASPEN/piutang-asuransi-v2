@@ -92,8 +92,7 @@ class SubmitCkpnWorkpaperAction
      */
     private function validateBatch(Collection $workpapers, User $user): void
     {
-        $workpapers->each->loadCount('items');
-
+        // A branch with no receivables still submits an empty workpaper: the nominative export needs every branch approved.
         $periods = $workpapers
             ->map(fn (CkpnWorkpaper $workpaper): ?string => $workpaper->period?->toDateString())
             ->unique()
@@ -120,14 +119,6 @@ class SubmitCkpnWorkpaperAction
         if ($unauthorized->isNotEmpty()) {
             throw ValidationException::withMessages([
                 'permission' => 'Only accounting maker can submit CKPN workpapers.',
-            ]);
-        }
-
-        $withoutItems = $workpapers->filter(fn (CkpnWorkpaper $workpaper): bool => (int) $workpaper->items_count < 1);
-
-        if ($withoutItems->isNotEmpty()) {
-            throw ValidationException::withMessages([
-                'items' => 'CKPN workpaper must have generated items before submission.',
             ]);
         }
 
