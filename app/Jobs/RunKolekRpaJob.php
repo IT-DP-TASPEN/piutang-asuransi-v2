@@ -28,6 +28,8 @@ class RunKolekRpaJob implements ShouldQueue
 
     public const OPERATION_RESTORE_REPAYMENT_ACCOUNT = 'restore_repayment_account';
 
+    public const OPERATION_RESTORE_COLLECTABILITY = 'restore_collectability';
+
     public int $tries = 1;
 
     // ponytail: must stay below the queue's retry_after (90s default) or a slow RPA call gets re-reserved
@@ -45,18 +47,21 @@ class RunKolekRpaJob implements ShouldQueue
     {
         $receivable = InsuranceReceivable::query()->findOrFail($this->insuranceReceivableId);
 
+        // Remember the pre-OPER (AGF) account so it can be restored after Early Termination or Reject. A loan already on
+        // OPER (an earlier receivable rejected before its restore was approved) takes the account that receivable saved.
+        if ($this->operation === self::OPERATION_OPER_ACCOUNT
+            && $receivable->workflow_status === InsuranceReceivable::WORKFLOW_STATUS_SUBMITTED
+            && blank($receivable->original_saving_account_for_loan_repayment)) {
+            $receivable->forceFill([
+                'original_saving_account_for_loan_repayment' => $receivable->debtorSavingAccount() ?: $receivable->earlierOriginalSavingAccount(),
+            ])->saveQuietly();
+        }
+
         if (! self::isApplicable($receivable, $this->operation)) {
             return;
         }
 
         $requestedBy = $this->requestedById ? User::query()->find($this->requestedById) : null;
-
-        // Remember the pre-OPER (AGF) account so it can be restored after Early Termination.
-        if ($this->operation === self::OPERATION_OPER_ACCOUNT && blank($receivable->original_saving_account_for_loan_repayment)) {
-            $receivable->forceFill([
-                'original_saving_account_for_loan_repayment' => trim((string) $receivable->saving_account_for_loan_repayment) ?: null,
-            ])->saveQuietly();
-        }
 
         try {
             $metadata = match ($this->operation) {
@@ -69,6 +74,7 @@ class RunKolekRpaJob implements ShouldQueue
                 self::OPERATION_COLLECTABILITY => $client->updateCollectability(
                     $receivable->loan_account_number,
                     5,
+                    5,
                     'Manual',
                     $receivable,
                     $requestedBy,
@@ -76,6 +82,14 @@ class RunKolekRpaJob implements ShouldQueue
                 self::OPERATION_RESTORE_REPAYMENT_ACCOUNT => $client->setRepaymentAccount(
                     $receivable->loan_account_number,
                     $receivable->original_saving_account_for_loan_repayment,
+                    $receivable,
+                    $requestedBy,
+                ),
+                self::OPERATION_RESTORE_COLLECTABILITY => $client->updateCollectability(
+                    $receivable->loan_account_number,
+                    (int) $receivable->original_collectability,
+                    (int) ($receivable->original_collectability_bpr ?? $receivable->original_collectability),
+                    'Manual',
                     $receivable,
                     $requestedBy,
                 ),
@@ -88,6 +102,18 @@ class RunKolekRpaJob implements ShouldQueue
 
         $receivable->forceFill(['last_error_message' => null])->saveQuietly();
 
+        // Remember the pre-RPA collectability so a Reject can put it back. A loan already at 5 from an earlier
+        // rejected receivable takes the value that receivable saved.
+        if ($this->operation === self::OPERATION_COLLECTABILITY && blank($receivable->original_collectability)) {
+            $bi = $metadata['old_kolek_bi'] ?? null;
+            $bpr = $metadata['old_kolek_bpr'] ?? null;
+            $earlier = $receivable->earlierOriginalCollectability();
+            $receivable->forceFill(is_int($bi) && is_int($bpr) && ($bi !== 5 || $bpr !== 5)
+                ? ['original_collectability' => (string) $bi, 'original_collectability_bpr' => (string) $bpr]
+                : ['original_collectability' => $earlier?->original_collectability, 'original_collectability_bpr' => $earlier?->original_collectability_bpr],
+            )->saveQuietly();
+        }
+
         $logger->log(
             receivable: $receivable,
             event: "{$this->operation}_rpa_succeeded",
@@ -95,6 +121,7 @@ class RunKolekRpaJob implements ShouldQueue
                 self::OPERATION_OPER_ACCOUNT => 'RPA submitted the repayment account change to branch OPER in Fincloud. Awaiting approval in Fincloud before BM approval.',
                 self::OPERATION_COLLECTABILITY => 'RPA submitted the collectability change to 5 (Manual) in Fincloud. Awaiting IT approval in Fincloud.',
                 self::OPERATION_RESTORE_REPAYMENT_ACCOUNT => "RPA submitted the repayment account change back to {$receivable->original_saving_account_for_loan_repayment} in Fincloud. Awaiting approval in Fincloud.",
+                self::OPERATION_RESTORE_COLLECTABILITY => "RPA submitted the collectability change back to BI {$receivable->original_collectability} / BPR ".($receivable->original_collectability_bpr ?? $receivable->original_collectability).' (Manual) in Fincloud. Awaiting approval in Fincloud.',
             },
             metadata: $metadata,
             actor: $requestedBy,
@@ -117,6 +144,18 @@ class RunKolekRpaJob implements ShouldQueue
      */
     public static function isApplicable(InsuranceReceivable $receivable, string $operation): bool
     {
+        $rejected = $receivable->workflow_status === InsuranceReceivable::WORKFLOW_STATUS_REJECTED;
+
+        // A rejected receivable hands the loan back: the repayment account and collectability it changed are restored.
+        if ($rejected) {
+            return match ($operation) {
+                self::OPERATION_RESTORE_REPAYMENT_ACCOUNT => $receivable->hasOperRpaRun()
+                    && filled($receivable->original_saving_account_for_loan_repayment),
+                self::OPERATION_RESTORE_COLLECTABILITY => filled($receivable->original_collectability),
+                default => false,
+            };
+        }
+
         if ($receivable->isTerminal()) {
             return false;
         }

@@ -38,6 +38,8 @@ use Illuminate\Database\Eloquent\SoftDeletes;
     'contract_outstanding_trx_type',
     'contract_outstanding_api_log_id',
     'collectability',
+    'original_collectability',
+    'original_collectability_bpr',
     'dpd',
     'product_id',
     'product_name',
@@ -268,7 +270,42 @@ class InsuranceReceivable extends Model
      */
     public function debtorSavingAccount(): string
     {
-        return trim((string) ($this->original_saving_account_for_loan_repayment ?: $this->saving_account_for_loan_repayment));
+        $original = trim((string) $this->original_saving_account_for_loan_repayment);
+
+        if ($original !== '') {
+            return $original;
+        }
+
+        // A loan still on the branch OPER account (e.g. a rejected earlier receivable not yet restored) has no known debtor account.
+        $current = trim((string) $this->saving_account_for_loan_repayment);
+
+        return strtoupper($current) === strtoupper(trim((string) $this->branch_code)).'000OPER' ? '' : $current;
+    }
+
+    /**
+     * The debtor account an earlier receivable of the same loan saved before its OPER switch.
+     */
+    public function earlierOriginalSavingAccount(): ?string
+    {
+        return self::query()
+            ->where('loan_account_number', $this->loan_account_number)
+            ->whereKeyNot($this->getKey())
+            ->whereNotNull('original_saving_account_for_loan_repayment')
+            ->latest('id')
+            ->value('original_saving_account_for_loan_repayment');
+    }
+
+    /**
+     * The earlier receivable of the same loan that saved its BI and BPR collectability before its kolek 5 RPA.
+     */
+    public function earlierOriginalCollectability(): ?self
+    {
+        return self::query()
+            ->where('loan_account_number', $this->loan_account_number)
+            ->whereKeyNot($this->getKey())
+            ->whereNotNull('original_collectability')
+            ->latest('id')
+            ->first(['id', 'original_collectability', 'original_collectability_bpr']);
     }
 
     /**

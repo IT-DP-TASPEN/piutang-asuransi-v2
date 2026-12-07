@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Actions\InsuranceReceivable\ApproveInsuranceReceivableApprovalAction;
 use App\Actions\InsuranceReceivable\AutoSubmitInsuranceReceivableForInitialApprovalAction;
 use App\Actions\InsuranceReceivable\ConfirmCollectabilityChangeCompletedAction;
+use App\Actions\InsuranceReceivable\PerformLoanInquiryAction;
 use App\Actions\InsuranceReceivable\RejectInsuranceReceivableApprovalAction;
 use App\Actions\InsuranceReceivable\ReturnInsuranceReceivableApprovalAction;
 use App\Jobs\RunKolekRpaJob;
@@ -491,6 +492,148 @@ class InsuranceReceivableApprovalWorkflowTest extends TestCase
 
         $this->runRpa($receivable, RunKolekRpaJob::OPERATION_COLLECTABILITY);
         $this->assertSame('SKIPPED', $receivable->stageLogs()->where('event', 'collectability_rpa_succeeded')->latest('id')->firstOrFail()->metadata['status']);
+    }
+
+    public function test_reject_hands_the_loan_back_to_its_pre_rpa_collectability_and_repayment_account(): void
+    {
+        $receivable = $this->accountingReceivable();
+        $receivable->forceFill([
+            'saving_account_for_loan_repayment' => '001000OPER',
+            'original_saving_account_for_loan_repayment' => '1020010000001995',
+        ])->saveQuietly();
+        $this->configureRpa();
+        $inquiry = fn (int $kolek): array => ['status' => 'ok', 'data' => ['result' => [
+            'norekening' => $receivable->loan_account_number,
+            'namanasabah' => 'Ratna Juwita',
+            'nopk' => 'PL001000073837',
+            'appdate' => ['date' => '2026-08-27 00:00:00.000000'],
+            'datarekening' => [
+                'kolekbi' => $kolek, 'kolekbpr' => $kolek, 'updatekolekbi' => 'Manual', 'updatekolekbpr' => 'Manual',
+                'dpd' => 0, 'totalassetvalue' => 0, 'totalcollateralvalue' => 0,
+            ],
+        ]]];
+        Http::fake([
+            'https://fincloud.test/admin/access/login' => Http::response(['status' => 'ok', 'data' => ['result' => ['sessionid' => 'session-1']]]),
+            'https://fincloud.test/pinjaman/updateManualKolek/pembuatan/cari*' => Http::sequence()->push($inquiry(2))->push($inquiry(5)),
+            'https://fincloud.test/pinjaman/updateManualKolek/pembuatan/pinjaman' => Http::response(['status' => 'ok']),
+        ]);
+
+        // The kolek 5 RPA remembers the collectability Fincloud had before it.
+        $receivable->forceFill(['workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_COLLECTABILITY_CONFIRMATION_PENDING])->saveQuietly();
+        $this->runRpa($receivable, RunKolekRpaJob::OPERATION_COLLECTABILITY);
+        $this->assertSame('2', $receivable->refresh()->original_collectability);
+        $receivable->forceFill(['workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_ACCOUNTING_VALIDATION])->saveQuietly();
+
+        Queue::fake();
+        app(RejectInsuranceReceivableApprovalAction::class)->handle($receivable, $this->userWithRole('accounting_approver', '000'), 'reject');
+
+        Queue::assertPushed(RunKolekRpaJob::class, fn (RunKolekRpaJob $job): bool => $job->operation === RunKolekRpaJob::OPERATION_RESTORE_REPAYMENT_ACCOUNT);
+        Queue::assertPushed(RunKolekRpaJob::class, fn (RunKolekRpaJob $job): bool => $job->operation === RunKolekRpaJob::OPERATION_RESTORE_COLLECTABILITY);
+
+        $this->runRpa($receivable, RunKolekRpaJob::OPERATION_RESTORE_COLLECTABILITY);
+        Http::assertSent(fn ($request): bool => $request->url() === 'https://fincloud.test/pinjaman/updateManualKolek/pembuatan/pinjaman'
+            && $request['nilai_kolekbilama'] === '5'
+            && $request['nilai_kolekbi'] === '2'
+            && $request['nilai_kolekbpr'] === '2'
+            && $request['jenisperubahan_kolekbi'] === 'Manual');
+        $this->assertTrue($receivable->stageLogs()->where('event', 'restore_collectability_rpa_succeeded')->exists());
+    }
+
+    public function test_restore_puts_bi_and_bpr_collectability_back_separately(): void
+    {
+        $receivable = $this->accountingReceivable();
+        $this->configureRpa();
+        $inquiry = fn (int $bi, int $bpr): array => ['status' => 'ok', 'data' => ['result' => [
+            'norekening' => $receivable->loan_account_number,
+            'namanasabah' => 'Ratna Juwita',
+            'nopk' => 'PL001000073837',
+            'appdate' => ['date' => '2026-08-27 00:00:00.000000'],
+            'datarekening' => [
+                'kolekbi' => $bi, 'kolekbpr' => $bpr, 'updatekolekbi' => 'Manual', 'updatekolekbpr' => 'Manual',
+                'dpd' => 0, 'totalassetvalue' => 0, 'totalcollateralvalue' => 0,
+            ],
+        ]]];
+        Http::fake([
+            'https://fincloud.test/admin/access/login' => Http::response(['status' => 'ok', 'data' => ['result' => ['sessionid' => 'session-1']]]),
+            'https://fincloud.test/pinjaman/updateManualKolek/pembuatan/cari*' => Http::sequence()->push($inquiry(2, 3))->push($inquiry(5, 5)),
+            'https://fincloud.test/pinjaman/updateManualKolek/pembuatan/pinjaman' => Http::response(['status' => 'ok']),
+        ]);
+        $receivable->forceFill(['workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_COLLECTABILITY_CONFIRMATION_PENDING])->saveQuietly();
+        $this->runRpa($receivable, RunKolekRpaJob::OPERATION_COLLECTABILITY);
+        $receivable->forceFill(['workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_REJECTED])->saveQuietly();
+
+        $this->runRpa($receivable, RunKolekRpaJob::OPERATION_RESTORE_COLLECTABILITY);
+
+        Http::assertSent(fn ($request): bool => $request->url() === 'https://fincloud.test/pinjaman/updateManualKolek/pembuatan/pinjaman'
+            && $request['nilai_kolekbilama'] === '5'
+            && $request['nilai_kolekbi'] === '2'
+            && $request['nilai_kolekbpr'] === '3');
+    }
+
+    public function test_reinput_of_a_loan_still_on_oper_restores_to_the_account_an_earlier_receivable_saved(): void
+    {
+        $earlier = $this->accountingReceivable();
+        $earlier->forceFill([
+            'workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_REJECTED,
+            'original_saving_account_for_loan_repayment' => '1020010000001995',
+            'original_collectability' => '1',
+        ])->saveQuietly();
+        $again = $this->accountingReceivable();
+        $again->forceFill([
+            'loan_account_number' => $earlier->loan_account_number,
+            'workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_SUBMITTED,
+            'saving_account_for_loan_repayment' => '001000OPER',
+            'original_saving_account_for_loan_repayment' => null,
+        ])->saveQuietly();
+
+        $this->runRpa($again, RunKolekRpaJob::OPERATION_OPER_ACCOUNT);
+
+        $this->assertSame('1020010000001995', $again->refresh()->debtorSavingAccount());
+        $this->assertSame('1', $again->earlierOriginalCollectability()?->original_collectability);
+    }
+
+    public function test_delayed_oper_rpa_does_not_lock_a_receivable_returned_before_it_ran(): void
+    {
+        $receivable = $this->accountingReceivable();
+        $receivable->forceFill([
+            'workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RETURNED_TO_BRANCH_MAKER,
+            'saving_account_for_loan_repayment' => '1020010000001995',
+            'original_saving_account_for_loan_repayment' => null,
+        ])->saveQuietly();
+        Http::fake();
+
+        $this->runRpa($receivable, RunKolekRpaJob::OPERATION_OPER_ACCOUNT);
+
+        Http::assertNothingSent();
+        $this->assertNull($receivable->refresh()->original_saving_account_for_loan_repayment);
+    }
+
+    public function test_reinput_is_blocked_until_the_rejected_receivable_restore_is_approved(): void
+    {
+        $maker = $this->userWithRole('branch_maker', '001');
+        $this->receivableFor($maker, [
+            'loan_account_number' => '3010000000000001',
+            'workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_REJECTED,
+            'original_saving_account_for_loan_repayment' => '1020010000001995',
+        ]);
+        $draft = $this->receivableFor($maker, [
+            'loan_account_number' => '3010000000000001',
+            'workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_DRAFT,
+        ]);
+
+        // Restore not approved yet: Fincloud still shows OPER.
+        Http::fake(['http://core.test/inquiry/detail/loan' => Http::sequence()
+            ->push($this->loanResponse('1', '001000OPER'))
+            ->push($this->loanResponse('1', '1020010000001995'))]);
+        try {
+            app(PerformLoanInquiryAction::class)->handle($draft, $maker);
+            $this->fail('Re-input on OPER from a rejected receivable must be blocked.');
+        } catch (ValidationException $exception) {
+            $this->assertStringContainsString('Approve its restore in Fincloud', $exception->errors()['loan_account_number'][0]);
+        }
+
+        // Restore approved: the loan is back on the debtor account.
+        $this->assertSame('1020010000001995', app(PerformLoanInquiryAction::class)->handle($draft, $maker)->saving_account_for_loan_repayment);
     }
 
     public function test_collectability_rpa_does_nothing_when_feature_gate_is_off(): void

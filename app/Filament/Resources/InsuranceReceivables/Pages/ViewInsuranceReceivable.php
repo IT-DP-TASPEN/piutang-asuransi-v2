@@ -70,6 +70,7 @@ class ViewInsuranceReceivable extends ViewRecord
                 $this->retryRpaAction(RunKolekRpaJob::OPERATION_OPER_ACCOUNT),
                 $this->retryRpaAction(RunKolekRpaJob::OPERATION_COLLECTABILITY),
                 $this->retryRpaAction(RunKolekRpaJob::OPERATION_RESTORE_REPAYMENT_ACCOUNT),
+                $this->retryRpaAction(RunKolekRpaJob::OPERATION_RESTORE_COLLECTABILITY),
                 $this->retryInstallmentRepaymentAction(),
                 $this->resolveInstallmentRepaymentAction(),
                 $this->cancelReceivableAction(),
@@ -217,6 +218,7 @@ class ViewInsuranceReceivable extends ViewRecord
             RunKolekRpaJob::OPERATION_OPER_ACCOUNT => ['retryOperAccountRpa', 'Retry OPER Account RPA'],
             RunKolekRpaJob::OPERATION_COLLECTABILITY => ['retryCollectabilityRpa', 'Retry Collectability RPA'],
             RunKolekRpaJob::OPERATION_RESTORE_REPAYMENT_ACCOUNT => ['retryRestoreRepaymentAccountRpa', 'Retry Restore Repayment Account RPA'],
+            RunKolekRpaJob::OPERATION_RESTORE_COLLECTABILITY => ['retryRestoreCollectabilityRpa', 'Retry Restore Collectability RPA'],
         };
 
         return Action::make($name)
@@ -238,7 +240,10 @@ class ViewInsuranceReceivable extends ViewRecord
         $allowed = match ($operation) {
             RunKolekRpaJob::OPERATION_OPER_ACCOUNT => ($user?->can('approveApproval', $record) ?? false) && $this->canActOnCurrentApproval(),
             RunKolekRpaJob::OPERATION_COLLECTABILITY => $user?->can('confirmCollectabilityChange', $record) ?? false,
-            RunKolekRpaJob::OPERATION_RESTORE_REPAYMENT_ACCOUNT => $user?->can('executeEarlyTermination', $record) ?? false,
+            RunKolekRpaJob::OPERATION_RESTORE_REPAYMENT_ACCOUNT => $record->isTerminal()
+                ? $user?->can('retryLoanRestore', [$record, 'ExecuteEarlyTermination']) ?? false
+                : $user?->can('executeEarlyTermination', $record) ?? false,
+            RunKolekRpaJob::OPERATION_RESTORE_COLLECTABILITY => $user?->can('retryLoanRestore', [$record, 'ConfirmCollectabilityChange']) ?? false,
         };
 
         return $allowed && RunKolekRpaJob::canRetry($record, $operation);
@@ -818,6 +823,7 @@ class ViewInsuranceReceivable extends ViewRecord
             || $this->canRetryRpa(RunKolekRpaJob::OPERATION_OPER_ACCOUNT)
             || $this->canRetryRpa(RunKolekRpaJob::OPERATION_COLLECTABILITY)
             || $this->canRetryRpa(RunKolekRpaJob::OPERATION_RESTORE_REPAYMENT_ACCOUNT)
+            || $this->canRetryRpa(RunKolekRpaJob::OPERATION_RESTORE_COLLECTABILITY)
             || $canRetryInstallmentRepayment
             || $canResolveInstallmentRepayment
             || $canCancel

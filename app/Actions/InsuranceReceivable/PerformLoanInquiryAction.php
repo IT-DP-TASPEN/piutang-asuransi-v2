@@ -67,6 +67,10 @@ class PerformLoanInquiryAction
             ]);
         }
 
+        if ($isInitialInquiry) {
+            $this->assertEarlierRejectionHandedBack($insuranceReceivable, $branchCode, $data);
+        }
+
         $loanOutstanding = $this->moneyValue($data['loanOutStanding'] ?? null);
 
         $insuranceReceivable->forceFill([
@@ -90,6 +94,39 @@ class PerformLoanInquiryAction
         ])->save();
 
         return $insuranceReceivable->refresh();
+    }
+
+    /**
+     * A rejected receivable hands its loan back through restore RPAs approved in Fincloud. Until then the loan still
+     * shows OPER or kolek 5, and a new receivable built on that state breaks when the restore is approved later.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function assertEarlierRejectionHandedBack(InsuranceReceivable $insuranceReceivable, string $branchCode, array $data): void
+    {
+        $onOper = strtoupper(trim((string) ($data['saForLoanRepayment'] ?? ''))) === $branchCode.'000OPER';
+        $atFive = trim((string) ($data['collectability'] ?? '')) === '5';
+
+        if (! $onOper && ! $atFive) {
+            return;
+        }
+
+        $rejected = InsuranceReceivable::query()
+            ->where('loan_account_number', $insuranceReceivable->loan_account_number)
+            ->whereKeyNot($insuranceReceivable->getKey())
+            ->where('workflow_status', InsuranceReceivable::WORKFLOW_STATUS_REJECTED)
+            ->where(fn ($query) => $query
+                ->when($onOper, fn ($query) => $query->orWhereNotNull('original_saving_account_for_loan_repayment'))
+                ->when($atFive, fn ($query) => $query->orWhereNotNull('original_collectability')))
+            ->latest('id')
+            ->first();
+
+        if ($rejected instanceof InsuranceReceivable) {
+            throw ValidationException::withMessages([
+                'loan_account_number' => "Loan {$insuranceReceivable->loan_account_number} is still ".($onOper ? 'on the branch OPER account' : 'at collectability 5')
+                    ." from rejected receivable #{$rejected->id}. Approve its restore in Fincloud, then retry the inquiry.",
+            ]);
+        }
     }
 
     private function stringValue(mixed $value): ?string

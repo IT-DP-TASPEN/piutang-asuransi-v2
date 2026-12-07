@@ -97,6 +97,16 @@ class InsuranceReceivablePolicy
             && ! $insuranceReceivable->isTerminal();
     }
 
+    /**
+     * Retrying the RPA that hands a rejected loan back: Accounting for the repayment account, IT for collectability.
+     */
+    public function retryLoanRestore(User $user, InsuranceReceivable $insuranceReceivable, string $permission): bool
+    {
+        return $this->can($user, $permission)
+            && $this->canAccessRecord($user, $insuranceReceivable)
+            && $insuranceReceivable->isWorkflowOrigin();
+    }
+
     public function executeEarlyTermination(User $user, InsuranceReceivable $insuranceReceivable): bool
     {
         return $this->can($user, 'ExecuteEarlyTermination')
