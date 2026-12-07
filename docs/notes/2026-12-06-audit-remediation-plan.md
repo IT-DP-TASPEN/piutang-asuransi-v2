@@ -1,6 +1,15 @@
 # Rencana Perbaikan — Audit End-to-End 2026-12-06
 
-Status: **Fase 1 selesai** (branch `fix/audit-phase-1-receivable-payment`, commit `d4f2980`). **Fase 2 selesai** (branch `fix/audit-phase-2-accounting-validation`, belum di-commit). **Fase 3 selesai** (branch `fix/audit-phase-3-cleanup`, belum di-commit).
+Status: **Fase 1–3 selesai dan di-commit**, ditambah lanjutan AV 2026-12-07. Semua sudah di-merge (fast-forward) ke `pre-prod` lokal pada 2026-12-07 di `804ff97`, full suite 352/352. **Belum di-push.**
+
+| Bagian | Branch | Commit |
+|---|---|---|
+| Fase 1 — pembayaran piutang | `fix/audit-phase-1-receivable-payment` | `d4f2980` |
+| Fase 2 — AV & ET | `fix/audit-phase-2-accounting-validation` | `6a30c5e` |
+| Fase 3 — bersih-bersih + D15 | `fix/audit-phase-3-cleanup` | `98d0545`, `980bbf8` |
+| Lanjutan AV: cek TRS sebelum repayment, Reject AV → Accounting follow-up | `fix/av-contract-outstanding-precheck` | `78ef007`, `804ff97` |
+
+UAT setelah deploy: `php artisan migrate` (4 migration `2026_12_06_*`/`2026_12_07_*`) lalu seed ulang `RolePermissionSeeder`.
 
 ## 1. Ringkasan
 
