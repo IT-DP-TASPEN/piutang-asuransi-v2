@@ -47,6 +47,7 @@ class InsuranceCoverLettersRelationManager extends RelationManager
                     ->icon(Heroicon::OutlinedDocumentText)
                     ->visible(fn (): bool => $this->getOwnerRecord() instanceof InsuranceReceivable
                         && $this->getOwnerRecord()->isWorkflowOrigin()
+                        && ! $this->getOwnerRecord()->isTerminal()
                         && (auth()->user()?->can('Generate:InsuranceCoverLetter') ?? false))
                     ->disabled(fn (): bool => blank($this->getOwnerRecord()->contract_outstanding_amount))
                     ->tooltip(fn (): ?string => blank($this->getOwnerRecord()->contract_outstanding_amount)

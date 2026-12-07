@@ -310,7 +310,7 @@ class SecurityAuditRegressionTest extends TestCase
         $this->assertTrue(app(ApprovalService::class)->canActOnCurrentStep($this->submittedClaim($admin), $admin));
     }
 
-    public function test_accounting_validation_cannot_be_rejected_after_repayment_reached_core(): void
+    public function test_accounting_validation_cannot_be_rejected_while_repayment_outcome_is_unsettled(): void
     {
         $it = $this->userWithRole('it_user', '000');
         $approver = $this->userWithRole('accounting_approver', '000');
@@ -326,10 +326,10 @@ class SecurityAuditRegressionTest extends TestCase
             'installment_amount' => '100.00',
             'loan_outstanding_before' => '500.00',
             'date_of_death' => '2026-01-15',
-            'status' => InsuranceReceivableInstallmentRepayment::STATUS_EXECUTED,
+            'status' => InsuranceReceivableInstallmentRepayment::STATUS_UNKNOWN_TIMEOUT,
         ]);
 
-        $this->assertValidationBlocked(fn () => app(RejectInsuranceReceivableApprovalAction::class)->handle($receivable, $approver));
+        $this->assertValidationBlocked(fn () => app(RejectInsuranceReceivableApprovalAction::class)->handle($receivable, $approver, 'Contract Outstanding is zero.'));
         $this->assertSame(InsuranceReceivable::WORKFLOW_STATUS_ACCOUNTING_VALIDATION, $receivable->refresh()->workflow_status);
     }
 

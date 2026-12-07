@@ -56,6 +56,12 @@ class GenerateInsuranceCoverLetterAction
                     return $existing;
                 }
 
+                if ($receivable->isTerminal()) {
+                    throw ValidationException::withMessages([
+                        'workflow_status' => 'A rejected or cancelled receivable cannot get a new cover letter.',
+                    ]);
+                }
+
                 $preflight = $this->preflight->handle($receivable);
                 $date = $letterDate === null ? now() : Carbon::parse($letterDate);
                 $sequenceBase = InsuranceCoverLetterSetting::sequenceBase();

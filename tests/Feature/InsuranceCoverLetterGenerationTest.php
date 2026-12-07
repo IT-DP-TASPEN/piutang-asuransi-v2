@@ -159,6 +159,18 @@ class InsuranceCoverLetterGenerationTest extends TestCase
         );
     }
 
+    public function test_rejected_receivable_cannot_generate_a_new_letter(): void
+    {
+        $this->seedDependencies();
+        Storage::fake('local');
+
+        $this->expectException(ValidationException::class);
+        app(GenerateInsuranceCoverLetterAction::class)->handle(
+            $this->receivableFor('TASPEN LIFE', ['workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_REJECTED]),
+            User::factory()->create(),
+        );
+    }
+
     public function test_missing_template_returns_clear_validation_error(): void
     {
         $this->seedDependencies();

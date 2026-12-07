@@ -198,6 +198,34 @@ class AccountingValidationRecoveryRiskTest extends TestCase
         $this->assertSame(InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED, $receivable->refresh()->workflow_status, (string) $error);
     }
 
+    public function test_repayment_journal_of_an_earlier_receivable_for_the_same_loan_is_not_refunded(): void
+    {
+        $approver = $this->userWithRoles(['accounting_approver']);
+        $earlier = InsuranceReceivable::factory()->create([
+            'loan_account_number' => '3010000000000001',
+            'workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_REJECTED,
+        ]);
+        $earlier->installmentRepayment()->create([
+            'account_number' => '3010000000000001',
+            'branch_code' => '001',
+            'installment_amount' => '1500.00',
+            'loan_outstanding_before' => '10000.00',
+            'date_of_death' => '2026-06-14',
+            'status' => InsuranceReceivableInstallmentRepayment::STATUS_EXECUTED,
+        ])->attempts()->create(['attempt_no' => 1, 'reference_number' => 'IRREP9-9001', 'request_payload' => [], 'status' => 'success', 'journal_id' => 'J-EARLIER']);
+        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $this->fakeCore(
+            repayment: [],
+            gl: fn () => Http::response($this->ok()),
+            history: [$this->payment('2026-06-30', '1500.00', 'J-EARLIER')],
+            nextDueDate: '20260614',
+        );
+
+        $this->swallow(fn () => app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $approver));
+
+        $this->assertNull($this->refund(), 'The bank OPER repayment of the earlier receivable was refunded to the debtor.');
+    }
+
     public function test_resolving_a_repayment_as_posted_requires_journal_and_capture(): void
     {
         $approver = $this->userWithRoles(['accounting_approver']);

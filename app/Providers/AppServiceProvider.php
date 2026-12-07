@@ -35,12 +35,20 @@ use App\Policies\ReceivablePaymentRequestPolicy;
 use App\Policies\RolePolicy;
 use App\RateLimit\WhatsAppRateLimit;
 use App\Services\InsuranceCoverLetter\DompdfInsuranceCoverLetterPdfRenderer;
+use Filament\Notifications\Notification;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Livewire\Component;
+use Livewire\Drawer\Utils;
 use Spatie\Permission\Models\Role;
 use STS\FilamentImpersonate\Events\EnterImpersonation;
 use STS\FilamentImpersonate\Events\LeaveImpersonation;
+use Throwable;
+
+use function Livewire\on;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -79,5 +87,25 @@ class AppServiceProvider extends ServiceProvider
         WhatsAppRateLimit::onAppBoot();
 
         InsuranceReceivable::observe(InsuranceReceivableObserver::class);
+
+        // Livewire only shows validation errors keyed to a component property. Domain actions throw errors keyed to
+        // business rules ('installment_repayment', 'approval', ...), which no form field renders: the user saw a
+        // modal that did nothing. Surface those as a notification; field errors still render inline.
+        on('exception', function (object $target, Throwable $e): void {
+            // Livewire also passes Form objects as the target; their errors render through the owning component.
+            if (! $e instanceof ValidationException || ! $target instanceof Component) {
+                return;
+            }
+
+            $messages = collect($e->errors())
+                ->reject(fn (array $messages, string $key): bool => Utils::hasProperty($target, Str::before($key, '.')))
+                ->flatten()
+                ->unique()
+                ->values();
+
+            if ($messages->isNotEmpty()) {
+                Notification::make()->danger()->title($messages->first())->body($messages->slice(1)->implode("\n") ?: null)->send();
+            }
+        });
     }
 }

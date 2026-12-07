@@ -93,7 +93,10 @@ class ProcessPostDeathAutodebitRefundAction
     private function ownRepaymentJournals(InsuranceReceivable $receivable): array
     {
         return InsuranceReceivableInstallmentRepaymentAttempt::query()
-            ->whereHas('repayment', fn ($query) => $query->where('insurance_receivable_id', $receivable->id))
+            // Every receivable of this loan: a rejected earlier one may have paid an installment from the bank OPER.
+            ->whereHas('repayment', fn ($query) => $query->where(fn ($query) => $query
+                ->where('insurance_receivable_id', $receivable->id)
+                ->orWhere('account_number', trim((string) $receivable->loan_account_number))))
             ->get()
             ->map(fn (InsuranceReceivableInstallmentRepaymentAttempt $attempt): ?string => $attempt->journal_id)
             ->filter()

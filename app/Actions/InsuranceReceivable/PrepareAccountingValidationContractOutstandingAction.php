@@ -173,6 +173,67 @@ class PrepareAccountingValidationContractOutstandingAction
         }
     }
 
+    /**
+     * A receivable can only be formed from a positive Contract Outstanding of this loan. Check that right before an
+     * installment repayment is posted, so a loan that can never be formed is stopped while nothing has moved yet.
+     */
+    public function assertFormableBeforeRepayment(InsuranceReceivable $receivable, User $user, string $businessDate): void
+    {
+        // The repayment only lowers Fincloud outstanding, so a contract above today's outstanding can never pass the
+        // formation check afterwards. The receivable holds the fresh pre-repayment inquiry at this point.
+        $outstanding = $this->moneyDecimal($receivable->loan_outstanding, 'Fresh Fincloud outstanding');
+
+        if ($receivable->contract_outstanding_amount !== null && $this->snapshotIsFor($receivable, $businessDate)) {
+            $this->blockUnlessFormable(
+                $receivable,
+                $user,
+                $this->moneyDecimal($receivable->contract_outstanding_amount, 'Contract outstanding snapshot'),
+                $outstanding,
+                null,
+                $receivable->contract_outstanding_api_log_id,
+            );
+
+            return;
+        }
+
+        $contract = $this->contractOutstandingClient->inquire(
+            accountNumber: trim((string) $receivable->loan_account_number),
+            asOf: $businessDate,
+            related: $receivable,
+            requestedBy: $user,
+        );
+
+        $this->blockUnlessFormable(
+            $receivable,
+            $user,
+            $contract->contractualOutstanding,
+            $outstanding,
+            $contract->primaryAccount !== trim((string) $receivable->loan_account_number)
+                ? 'TRS primary account conflicts with the fresh Fincloud loan account.'
+                : null,
+            $contract->apiLogId,
+        );
+    }
+
+    private function blockUnlessFormable(InsuranceReceivable $receivable, User $user, BigDecimal $contract, BigDecimal $outstanding, ?string $problem, mixed $apiLogId): void
+    {
+        $problem ??= match (true) {
+            ! $contract->isGreaterThan('0') => "Contract Outstanding from TRS is {$contract}; it must be greater than zero.",
+            $contract->isGreaterThan($outstanding) => "Contract Outstanding {$contract} exceeds Fincloud outstanding {$outstanding}.",
+            default => null,
+        };
+
+        if ($problem === null) {
+            return;
+        }
+
+        $this->logInvalidContract($receivable, $user, "{$problem} The installment repayment was not posted.", $apiLogId);
+
+        throw ValidationException::withMessages([
+            'contract_outstanding' => "{$problem} The installment repayment was not posted.",
+        ]);
+    }
+
     private function freshLoanInquiry(InsuranceReceivable $receivable, User $user): array
     {
         $result = $this->coreBankingClient->inquireLoan(

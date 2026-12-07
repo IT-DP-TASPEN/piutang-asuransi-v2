@@ -31,6 +31,7 @@ class ProcessAccountingValidationInstallmentRepaymentAction
         private readonly CoreTransactionReferenceRegistry $referenceRegistry,
         private readonly CoreBusinessPayloadComparator $payloadComparator,
         private readonly OperRepaymentAccount $operAccount,
+        private readonly PrepareAccountingValidationContractOutstandingAction $contractOutstanding,
     ) {}
 
     public function handle(InsuranceReceivable $insuranceReceivable, User $user, bool $retry = false): InsuranceReceivable
@@ -80,6 +81,9 @@ class ProcessAccountingValidationInstallmentRepaymentAction
 
                 return $receivable->refresh();
             }
+
+            // Approve and Retry both pass here; stop before any money moves if the receivable can never be formed.
+            $this->contractOutstanding->assertFormableBeforeRepayment($receivable, $user, now('Asia/Jakarta')->toDateString());
 
             $repayment = $this->createOrUpdateRequiredRepayment(
                 receivable: $receivable,

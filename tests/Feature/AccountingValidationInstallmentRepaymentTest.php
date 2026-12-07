@@ -3,11 +3,14 @@
 namespace Tests\Feature;
 
 use App\Actions\InsuranceReceivable\ApproveInsuranceReceivableApprovalAction;
+use App\Actions\InsuranceReceivable\RejectInsuranceReceivableApprovalAction;
 use App\Actions\InsuranceReceivable\ResolveInstallmentRepaymentAction;
 use App\Actions\InsuranceReceivable\RetryInstallmentRepaymentAction;
+use App\Filament\Resources\InsuranceReceivables\Pages\ViewInsuranceReceivable;
 use App\Models\ApiIntegrationLog;
 use App\Models\ApprovalRequest;
 use App\Models\BranchOffice;
+use App\Models\GlToGlTransaction;
 use App\Models\InsuranceReceivable;
 use App\Models\InsuranceReceivableInstallmentRepayment;
 use App\Models\User;
@@ -23,6 +26,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
 use Tests\TestCase;
 
 class AccountingValidationInstallmentRepaymentTest extends TestCase
@@ -115,7 +119,7 @@ class AccountingValidationInstallmentRepaymentTest extends TestCase
         $this->assertSame('10000.00', $repayment->loan_outstanding_before);
         $this->assertSame('9500.00', $repayment->loan_outstanding_after);
         $this->assertSame('9500.00', $result->receivable_amount);
-        $this->assertSame(6, ApiIntegrationLog::query()->count());
+        $this->assertSame(7, ApiIntegrationLog::query()->count());
         Http::assertSent(fn (Request $request): bool => $request->url() === 'http://core.test/loan/repayment/'
             && str_starts_with((string) (json_decode($request->body(), true)['trxReference'] ?? ''), 'IRREP')
             && json_decode($request->body(), true)['accountNumber'] === $receivable->loan_account_number
@@ -176,6 +180,7 @@ class AccountingValidationInstallmentRepaymentTest extends TestCase
     {
         [$receivable, $approver] = $this->accountingValidationReceivable(['date_of_death' => '2026-06-14']);
         Http::fake([
+            'http://contract.test/api/v1/loans/*/contractual*' => Http::response($this->contractResponse('9500')),
             'http://core.test/inquiry/detail/loan' => Http::response($this->loanResponse([
                 'accountNumber' => $receivable->loan_account_number,
                 'saForLoanRepayment' => '',
@@ -194,13 +199,218 @@ class AccountingValidationInstallmentRepaymentTest extends TestCase
             ->where('workflow_code', ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION)
             ->sole()
             ->status);
+        // The invalid OPER account is found before TRS is asked anything.
         Http::assertSentCount(1);
+        Http::assertNotSent(fn (Request $request): bool => $request->url() === 'http://core.test/loan/repayment/');
+    }
+
+    public function test_zero_contract_outstanding_blocks_before_installment_repayment_reaches_core(): void
+    {
+        [$receivable, $approver] = $this->accountingValidationReceivable(['date_of_death' => '2026-06-14']);
+        Http::fake([
+            'http://core.test/inquiry/detail/loan' => Http::response($this->loanResponse([
+                'accountNumber' => $receivable->loan_account_number,
+                'nextDueDate' => '20260615',
+            ])),
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => Http::response($this->balanceResponse('2000.00')),
+            'http://core.test/loan/repayment/' => Http::response($this->successResponse()),
+            'http://contract.test/api/v1/loans/*/contractual*' => Http::response($this->contractResponse('0.00')),
+        ]);
+
+        try {
+            app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $approver);
+            $this->fail('Zero Contract Outstanding should block approval.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('contract_outstanding', $exception->errors());
+        }
+
+        Http::assertNotSent(fn (Request $request): bool => $request->url() === 'http://core.test/loan/repayment/');
+        $this->assertDatabaseCount('insurance_receivable_installment_repayments', 0);
+        // Nothing reached Core, so the approver can still reject or return.
+        $this->assertFalse((bool) $receivable->refresh()->installmentRepayment?->mayHavePosted());
+    }
+
+    public function test_retry_after_a_declined_repayment_checks_contract_outstanding_before_posting(): void
+    {
+        [$receivable, $approver] = $this->accountingValidationReceivable(['date_of_death' => '2026-06-14']);
+        InsuranceReceivableInstallmentRepayment::query()->create([
+            'insurance_receivable_id' => $receivable->id,
+            'account_number' => $receivable->loan_account_number,
+            'alt_number' => 'ALT-1',
+            'branch_code' => '001',
+            'saving_account_number' => '001000OPER',
+            'installment_amount' => '1500.00',
+            'loan_outstanding_before' => '10000.00',
+            'next_due_date' => '2026-06-15',
+            'date_of_death' => '2026-06-14',
+            'status' => InsuranceReceivableInstallmentRepayment::STATUS_FAILED,
+        ]);
+        Http::fake([
+            'http://core.test/inquiry/detail/loan' => Http::response($this->loanResponse([
+                'accountNumber' => $receivable->loan_account_number,
+                'nextDueDate' => '20260615',
+            ])),
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => Http::response($this->balanceResponse('2000.00')),
+            'http://core.test/loan/repayment/' => Http::response($this->successResponse()),
+            'http://contract.test/api/v1/loans/*/contractual*' => Http::response($this->contractResponse('0.00')),
+        ]);
+
+        try {
+            app(RetryInstallmentRepaymentAction::class)->handle($receivable, $approver);
+            $this->fail('Zero Contract Outstanding should block the retry.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('contract_outstanding', $exception->errors());
+        }
+
+        Http::assertNotSent(fn (Request $request): bool => $request->url() === 'http://core.test/loan/repayment/');
+    }
+
+    public function test_contract_outstanding_for_another_primary_account_blocks_before_posting(): void
+    {
+        [$receivable, $approver] = $this->accountingValidationReceivable(['date_of_death' => '2026-06-14']);
+        Http::fake([
+            'http://core.test/inquiry/detail/loan' => Http::response($this->loanResponse([
+                'accountNumber' => $receivable->loan_account_number,
+                'nextDueDate' => '20260615',
+            ])),
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => Http::response($this->balanceResponse('2000.00')),
+            'http://core.test/loan/repayment/' => Http::response($this->successResponse()),
+            'http://contract.test/api/v1/loans/*/contractual*' => Http::response(str_replace(
+                '"primary_account":"3010000000000001"', '"primary_account":"3010000000000999"', $this->contractResponse('9500'),
+            )),
+        ]);
+
+        try {
+            app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $approver);
+            $this->fail('A TRS answer for another account should block approval.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('contract_outstanding', $exception->errors());
+        }
+
+        Http::assertNotSent(fn (Request $request): bool => $request->url() === 'http://core.test/loan/repayment/');
+    }
+
+    public function test_blocked_reject_tells_the_approver_why_instead_of_doing_nothing(): void
+    {
+        [$receivable, $approver] = $this->accountingValidationReceivable();
+        InsuranceReceivableInstallmentRepayment::query()->create([
+            'insurance_receivable_id' => $receivable->id,
+            'account_number' => $receivable->loan_account_number,
+            'alt_number' => 'ALT-1',
+            'branch_code' => '001',
+            'saving_account_number' => '001000OPER',
+            'installment_amount' => '1500.00',
+            'loan_outstanding_before' => '10000.00',
+            'loan_outstanding_after' => '8500.00',
+            'next_due_date' => '2026-06-15',
+            'date_of_death' => '2026-06-14',
+            'status' => InsuranceReceivableInstallmentRepayment::STATUS_UNKNOWN_TIMEOUT,
+        ]);
+
+        Livewire::actingAs($approver)
+            ->test(ViewInsuranceReceivable::class, ['record' => $receivable->getRouteKey()])
+            ->callAction('rejectApproval', ['notes' => 'Contract Outstanding is zero.'])
+            ->assertNotified('The installment repayment outcome in Core is not settled yet. Resolve the repayment before rejecting.');
+
+        $this->assertSame(InsuranceReceivable::WORKFLOW_STATUS_ACCOUNTING_VALIDATION, $receivable->refresh()->workflow_status);
+    }
+
+    public function test_receivable_that_cannot_be_formed_can_be_rejected_after_a_settled_repayment(): void
+    {
+        [$receivable, $approver] = $this->accountingValidationReceivable();
+        $repayment = InsuranceReceivableInstallmentRepayment::query()->create([
+            'insurance_receivable_id' => $receivable->id,
+            'account_number' => $receivable->loan_account_number,
+            'alt_number' => 'ALT-1',
+            'branch_code' => '001',
+            'saving_account_number' => '001000OPER',
+            'installment_amount' => '1500.00',
+            'loan_outstanding_before' => '10000.00',
+            'loan_outstanding_after' => '8500.00',
+            'next_due_date' => '2026-06-15',
+            'date_of_death' => '2026-06-14',
+            'status' => InsuranceReceivableInstallmentRepayment::STATUS_EXECUTED,
+        ]);
+        $repayment->attempts()->create([
+            'attempt_no' => 1,
+            'reference_number' => 'IRREP1-1001',
+            'status' => 'success',
+            'request_payload' => ['trxReference' => 'IRREP1-1001'],
+            'response_payload' => ['data' => ['journalId' => 'J-REPAY-1']],
+        ]);
+
+        try {
+            app(RejectInsuranceReceivableApprovalAction::class)->handle($receivable, $approver, ' ');
+            $this->fail('Rejecting after a posted repayment needs a reason.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('notes', $exception->errors());
+        }
+
+        $result = app(RejectInsuranceReceivableApprovalAction::class)->handle($receivable, $approver, 'Contract Outstanding is zero.');
+
+        $this->assertSame(InsuranceReceivable::WORKFLOW_STATUS_REJECTED, $result->workflow_status);
+        $log = $result->stageLogs()->where('event', 'accounting_validation_rejected_after_repayment_posted')->sole();
+        $this->assertStringContainsString('J-REPAY-1', $log->description);
+        $this->assertSame('J-REPAY-1', $log->metadata['journal_id']);
+    }
+
+    public function test_contract_outstanding_above_fincloud_outstanding_blocks_before_posting(): void
+    {
+        [$receivable, $approver] = $this->accountingValidationReceivable(['date_of_death' => '2026-06-14']);
+        Http::fake([
+            'http://core.test/inquiry/detail/loan' => Http::response($this->loanResponse([
+                'accountNumber' => $receivable->loan_account_number,
+                'loanOutStanding' => '10000.00',
+                'nextDueDate' => '20260615',
+            ])),
+            'http://core.test/saving/account/balanceByAccNoOrAltNo*' => Http::response($this->balanceResponse('2000.00')),
+            'http://core.test/loan/repayment/' => Http::response($this->successResponse()),
+            'http://contract.test/api/v1/loans/*/contractual*' => Http::response($this->contractResponse('11000')),
+        ]);
+
+        try {
+            app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $approver);
+            $this->fail('Contract Outstanding above Fincloud outstanding should block approval.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('contract_outstanding', $exception->errors());
+        }
+
+        Http::assertNotSent(fn (Request $request): bool => $request->url() === 'http://core.test/loan/repayment/');
+    }
+
+    public function test_settled_repayment_reject_is_blocked_while_a_refund_is_still_owed(): void
+    {
+        [$receivable, $approver] = $this->accountingValidationReceivable();
+        $receivable->installmentRepayment()->create([
+            'account_number' => $receivable->loan_account_number,
+            'branch_code' => '001',
+            'installment_amount' => '1500.00',
+            'loan_outstanding_before' => '10000.00',
+            'date_of_death' => '2026-06-14',
+            'status' => InsuranceReceivableInstallmentRepayment::STATUS_EXECUTED,
+        ]);
+        GlToGlTransaction::query()->create([
+            'insurance_receivable_id' => $receivable->id,
+            'purpose' => GlToGlTransaction::PURPOSE_POST_DEATH_AUTODEBIT_REFUND,
+            'attempt_no' => 1,
+            'status' => GlToGlTransaction::STATUS_FAILED,
+        ]);
+
+        try {
+            app(RejectInsuranceReceivableApprovalAction::class)->handle($receivable, $approver, 'Contract Outstanding is zero.');
+            $this->fail('A refund still owed to the heirs must block the reject.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('post_death_refund', $exception->errors());
+        }
+
+        $this->assertSame(InsuranceReceivable::WORKFLOW_STATUS_ACCOUNTING_VALIDATION, $receivable->refresh()->workflow_status);
     }
 
     public function test_successful_post_with_unchanged_outstanding_requires_resolve_not_retry(): void
     {
         [$receivable, $approver] = $this->accountingValidationReceivable(['date_of_death' => '2026-06-14']);
         Http::fake([
+            'http://contract.test/api/v1/loans/*/contractual*' => Http::response($this->contractResponse('9500')),
             'http://core.test/inquiry/detail/loan' => Http::sequence()
                 ->push($this->loanResponse([
                     'accountNumber' => $receivable->loan_account_number,
@@ -281,6 +491,7 @@ class AccountingValidationInstallmentRepaymentTest extends TestCase
     {
         [$receivable, $approver] = $this->accountingValidationReceivable(['date_of_death' => '2026-06-14']);
         Http::fake([
+            'http://contract.test/api/v1/loans/*/contractual*' => Http::response($this->contractResponse('9500')),
             'http://core.test/inquiry/detail/loan' => Http::response($this->loanResponse([
                 'accountNumber' => $receivable->loan_account_number,
                 'loanOutStanding' => '10000.00',
@@ -305,6 +516,7 @@ class AccountingValidationInstallmentRepaymentTest extends TestCase
     {
         [$receivable, $approver] = $this->accountingValidationReceivable(['date_of_death' => '2026-06-14']);
         Http::fake([
+            'http://contract.test/api/v1/loans/*/contractual*' => Http::response($this->contractResponse('9500')),
             'http://core.test/inquiry/detail/loan' => Http::response($this->loanResponse([
                 'accountNumber' => $receivable->loan_account_number,
                 'loanOutStanding' => '10000.00',
