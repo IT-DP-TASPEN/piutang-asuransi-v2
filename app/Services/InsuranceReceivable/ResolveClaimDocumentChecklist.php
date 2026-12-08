@@ -13,6 +13,9 @@ use Illuminate\Validation\ValidationException;
 
 class ResolveClaimDocumentChecklist
 {
+    /** @var array<string, Collection<int, ClaimDocumentRequirement>> */
+    private array $requirements = [];
+
     public function handle(InsuranceReceivable $insuranceReceivable): ClaimDocumentChecklist
     {
         if ($insuranceReceivable->isLegacyOrigin()) {
@@ -55,8 +58,9 @@ class ResolveClaimDocumentChecklist
             );
         }
 
+        // One instance resolving a list (report rows) reads each claim type's requirements once.
         /** @var Collection<int, ClaimDocumentRequirement> $requirements */
-        $requirements = ClaimDocumentRequirement::query()
+        $requirements = $this->requirements[$claimType] ??= ClaimDocumentRequirement::query()
             ->with('claimDocumentType')
             ->where('claim_type', $claimType)
             ->whereHas('claimDocumentType', fn ($query) => $query->where('active', true))

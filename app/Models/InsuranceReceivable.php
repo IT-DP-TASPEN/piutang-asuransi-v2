@@ -139,6 +139,9 @@ class InsuranceReceivable extends Model
 
     public const RECEIVABLE_STATUS_LUNAS = 'lunas';
 
+    /** Calendar days before the document expiry date at which a claim shows as Mendekati (monitoring report). */
+    public const DOCUMENT_EXPIRY_WARNING_DAYS = 7;
+
     public const PAYMENT_TAT_WITHIN = 'dalam_tat';
 
     public const PAYMENT_TAT_WARNING = 'mendekati_tat';
@@ -387,7 +390,11 @@ class InsuranceReceivable extends Model
         $elapsed = (int) $this->submitted_at->copy()->startOfDay()->diffInDays(today());
         $latest = min(intdiv($elapsed, $interval), intdiv($this->insuranceCompany->reminder_last_day, $interval)) * $interval;
 
-        return $latest >= $interval && $latest > (int) $this->documentReminders()->max('reminder_day') ? $latest : null;
+        $sentDay = array_key_exists('document_reminders_max_reminder_day', $this->attributes)
+            ? $this->attributes['document_reminders_max_reminder_day']
+            : $this->documentReminders()->max('reminder_day');
+
+        return $latest >= $interval && $latest > (int) $sentDay ? $latest : null;
     }
 
     public function nextDocumentReminderDate(): ?Carbon
@@ -554,8 +561,7 @@ class InsuranceReceivable extends Model
 
     public function scopeReceivableStatus(Builder $query, string $status): void
     {
-        $formed = fn (Builder $query): Builder => $query->whereNotNull('receivable_amount')
-            ->where(fn (Builder $query) => $query->where('origin_type', self::ORIGIN_TYPE_LEGACY)->orWhereNotNull('receivable_formation_date'));
+        $formed = fn (Builder $query): Builder => $query->formedReceivable();
 
         match ($status) {
             self::RECEIVABLE_STATUS_BELUM_TERBENTUK => $query->whereNot($formed),
@@ -570,11 +576,89 @@ class InsuranceReceivable extends Model
         };
     }
 
+    /** Receivables that exist as receivables (Status Piutang is not Belum Terbentuk). */
+    public function scopeFormedReceivable(Builder $query): void
+    {
+        $query->whereNotNull('receivable_amount')
+            ->where(fn (Builder $query) => $query->where('origin_type', self::ORIGIN_TYPE_LEGACY)->orWhereNotNull('receivable_formation_date'));
+    }
+
+    /** Submitted workflow claims whose documents are neither complete nor (yet) handled as final. */
+    public function scopeDocumentsOutstanding(Builder $query): void
+    {
+        $query->where('origin_type', self::ORIGIN_TYPE_WORKFLOW)
+            ->whereNotNull('submitted_at')
+            ->whereNotIn('workflow_status', [self::WORKFLOW_STATUS_REJECTED, self::WORKFLOW_STATUS_CANCELLED])
+            ->whereNull('documents_completed_at');
+    }
+
+    /**
+     * Adds latest_decision_date / latest_decision_reason in SQL, so lists need no query per row.
+     */
+    public function scopeWithLatestDecision(Builder $query): void
+    {
+        $latest = fn (string $column) => ClaimStatusChangeRequest::query()
+            ->selectRaw($column)
+            ->whereColumn('insurance_receivable_id', 'insurance_receivables.id')
+            ->whereColumn('to_claim_status_id', 'insurance_receivables.claim_status_id')
+            ->where('status', ClaimStatusChangeRequest::STATUS_APPROVED)
+            ->orderByDesc('approved_at')
+            ->orderByDesc('id')
+            ->limit(1);
+
+        if ($query->getQuery()->columns === null) {
+            $query->select('insurance_receivables.*');
+        }
+
+        $query->addSelect([
+            'latest_decision_date' => $latest('COALESCE(decision_date, DATE(approved_at))'),
+            'latest_decision_reason' => $latest('reason'),
+        ]);
+    }
+
+    /**
+     * Ids of claims with outstanding documents whose expiry date has passed or is at most N days away.
+     * ponytail: working-day expiry does not translate to SQL, so candidates are checked in PHP; store the expiry date if the set grows large.
+     *
+     * @return list<int>
+     */
+    public static function documentExpiryNearOrPastIds(): array
+    {
+        $limit = today()->addDays(self::DOCUMENT_EXPIRY_WARNING_DAYS);
+
+        return self::query()
+            ->documentsOutstanding()
+            ->with('insuranceCompany')
+            ->get()
+            ->filter(fn (self $receivable): bool => $receivable->documents_expired_at !== null
+                || ($receivable->documentExpiryDate()?->lte($limit) ?? false))
+            ->pluck('id')
+            ->values()
+            ->all();
+    }
+
+    public function documentsExpiredOrPastExpiry(): bool
+    {
+        return $this->documents_expired_at !== null || ($this->documentExpiryDate()?->lt(today()) ?? false);
+    }
+
+    /** Whole months since formation, the same count CKPN uses for its age buckets. */
+    public function receivableAgeMonths(): ?int
+    {
+        return $this->receivable_formation_date === null
+            ? null
+            : (int) floor($this->receivable_formation_date->copy()->startOfDay()->diffInMonths(today()));
+    }
+
     /**
      * Tanggal keputusan asuransi of the approval now in force: the latest approved change to this claim status.
      */
     public function latestDecisionDate(): ?Carbon
     {
+        if (array_key_exists('latest_decision_date', $this->attributes)) {
+            return $this->attributes['latest_decision_date'] === null ? null : Carbon::parse($this->attributes['latest_decision_date'])->startOfDay();
+        }
+
         $request = $this->claimStatusChangeRequests()
             ->where('status', ClaimStatusChangeRequest::STATUS_APPROVED)
             ->where('to_claim_status_id', $this->claim_status_id)
@@ -593,7 +677,11 @@ class InsuranceReceivable extends Model
      */
     public function paymentTat(): ?array
     {
-        if (ClaimStatus::query()->whereKey($this->claim_status_id)->value('code') !== ClaimStatus::APPROVED_CODE
+        $claimCode = $this->relationLoaded('claimStatus') && $this->claimStatus?->id === (int) $this->claim_status_id
+            ? $this->claimStatus->code
+            : ClaimStatus::query()->whereKey($this->claim_status_id)->value('code');
+
+        if ($claimCode !== ClaimStatus::APPROVED_CODE
             || (float) $this->remaining_receivable_amount <= 0) {
             return null;
         }
@@ -1164,6 +1252,14 @@ class InsuranceReceivable extends Model
     public function claimFollowUps(): HasMany
     {
         return $this->hasMany(ClaimFollowUp::class);
+    }
+
+    /**
+     * @return HasOne<ClaimFollowUp, $this>
+     */
+    public function latestClaimFollowUp(): HasOne
+    {
+        return $this->hasOne(ClaimFollowUp::class)->latestOfMany();
     }
 
     /**
