@@ -130,9 +130,11 @@ class RolePermissionSeeder extends Seeder
             'super_admin',
             'branch_maker',
             'branch_approver',
-            'it_user',
+            'it_maker',
+            'it_approver',
             'accounting_maker',
             'accounting_approver',
+            'insurance_maker',
             'insurance_approver',
             'business_maker',
             'business_approver',
@@ -194,13 +196,22 @@ class RolePermissionSeeder extends Seeder
             'View:ApiIntegrationLog',
         ];
 
-        $roles->get('it_user')->syncPermissions([
+        // Staf IT verifies through Confirm Collectability; Asmen/Manajer IT approves or returns it to Staf IT.
+        $roles->get('it_maker')->syncPermissions([
             ...$centralViewPermissions,
             'ConfirmCollectabilityChange:InsuranceReceivable',
         ]);
 
+        $roles->get('it_approver')->syncPermissions([
+            ...$centralViewPermissions,
+            'ApproveApproval:InsuranceReceivable',
+            'ReturnApproval:InsuranceReceivable',
+        ]);
+
         $roles->get('accounting_maker')->syncPermissions([
             ...$centralViewPermissions,
+            'ApproveApproval:InsuranceReceivable',
+            'ReturnApproval:InsuranceReceivable',
             'SubmitManualEarlyTerminationConfirmation:InsuranceReceivable',
             'Create:ReceivablePaymentRequest',
             'Submit:ReceivablePaymentRequest',
@@ -237,6 +248,8 @@ class RolePermissionSeeder extends Seeder
 
         $roles->get('business_maker')->syncPermissions([
             ...$centralViewPermissions,
+            'ApproveApproval:InsuranceReceivable',
+            'ReturnApproval:InsuranceReceivable',
             'Create:ClaimStatusChangeRequest',
             'Update:ClaimStatusChangeRequest',
             'Submit:ClaimStatusChangeRequest',
@@ -253,6 +266,12 @@ class RolePermissionSeeder extends Seeder
             'Approve:ClaimStatusChangeRequest',
             'Reject:ClaimStatusChangeRequest',
             'Return:ClaimStatusChangeRequest',
+        ]);
+
+        $roles->get('insurance_maker')->syncPermissions([
+            ...$centralViewPermissions,
+            'ApproveApproval:InsuranceReceivable',
+            'ReturnApproval:InsuranceReceivable',
         ]);
 
         $roles->get('insurance_approver')->syncPermissions([

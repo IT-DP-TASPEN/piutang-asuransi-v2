@@ -52,7 +52,7 @@ class InsuranceReceivableAccessTest extends TestCase
         $branchTwo = BranchOffice::query()->where('branch_code', '002')->firstOrFail();
         $centralBranch = BranchOffice::query()->where('branch_code', '000')->firstOrFail();
         $centralUser = User::factory()->create(['branch_office_id' => $centralBranch->id]);
-        $centralUser->assignRole('it_user');
+        $centralUser->assignRole('it_maker');
 
         InsuranceReceivable::factory()->create([
             'branch_office_id' => $branchOne->id,

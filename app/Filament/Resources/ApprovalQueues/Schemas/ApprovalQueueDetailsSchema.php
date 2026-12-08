@@ -179,6 +179,12 @@ class ApprovalQueueDetailsSchema
             'branch_approver' => 'BM / Branch Approver',
             'insurance_approver' => 'Manager Asuransi',
             'business_approver' => 'Manager Bisnis',
+            'business_maker' => 'Staf Bisnis',
+            'insurance_maker' => 'Staf Asuransi',
+            'it_maker' => 'Staf IT',
+            'it_approver' => 'Asmen/Manager IT',
+            'accounting_maker' => 'Staf Keuangan',
+            'accounting_approver' => 'Asmen/Manager Keuangan',
             null => 'Unassigned role',
             default => self::human($roleName),
         };

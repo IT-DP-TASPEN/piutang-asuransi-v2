@@ -75,9 +75,14 @@ class ApprovalQueueTest extends TestCase
     {
         $this->seedDependencies();
         $maker = $this->userWithRole('branch_maker', '001');
-        $bm = $this->userWithRole('branch_approver', '001');
-        $insurance = $this->userWithRole('insurance_approver', '000');
-        $business = $this->userWithRole('business_approver', '000');
+        $users = collect([
+            'branch_approver' => $this->userWithRole('branch_approver', '001'),
+            'business_maker' => $this->userWithRole('business_maker', '000'),
+            'business_approver' => $this->userWithRole('business_approver', '000'),
+            'insurance_maker' => $this->userWithRole('insurance_maker', '000'),
+            'insurance_approver' => $this->userWithRole('insurance_approver', '000'),
+            'it_maker' => $this->userWithRole('it_maker', '000'),
+        ]);
         $request = $this->submittedBranchRequest($maker, 'Ordered Customer');
         // BM approval re-checks the OPER repayment account with a fresh loan inquiry.
         config(['core_banking.base_url' => 'http://core.test', 'core_banking.signature_secret' => 'secret-key']);
@@ -87,26 +92,27 @@ class ApprovalQueueTest extends TestCase
             'data' => ['branchCode' => '001', 'customerName' => 'Ordered Customer', 'saForLoanRepayment' => '001000OPER'],
         ])]);
 
-        Livewire::actingAs($insurance)
-            ->test(ListApprovalQueue::class)
-            ->assertDontSee('Ordered Customer');
+        foreach ($users->except('it_maker') as $role => $current) {
+            foreach ($users->except($role) as $other) {
+                Livewire::actingAs($other)
+                    ->test(ListApprovalQueue::class)
+                    ->assertDontSee('Ordered Customer');
+            }
 
-        $this->actingAs($bm);
-        $this->assertTrue(ApprovalQueueResource::runQueueAction($request, 'approve'));
+            Livewire::actingAs($current)
+                ->test(ListApprovalQueue::class)
+                ->assertSee('Ordered Customer')
+                ->assertTableActionHasLabel('approve', str_ends_with($role, '_maker') ? 'Verifikasi' : 'Approve', $request);
 
-        Livewire::actingAs($insurance)
-            ->test(ListApprovalQueue::class)
-            ->assertSee('Ordered Customer');
-        Livewire::actingAs($business)
-            ->test(ListApprovalQueue::class)
-            ->assertDontSee('Ordered Customer');
+            $this->actingAs($current);
+            $this->assertTrue(ApprovalQueueResource::runQueueAction($request->refresh(), 'approve'));
+        }
 
-        $this->actingAs($insurance);
-        $this->assertTrue(ApprovalQueueResource::runQueueAction($request->refresh(), 'approve'));
-
-        Livewire::actingAs($business)
+        $this->assertSame(ApprovalRequest::STATUS_APPROVED, $request->refresh()->status);
+        Livewire::actingAs($users['it_maker'])
             ->test(ListApprovalQueue::class)
-            ->assertSee('Ordered Customer');
+            ->assertSee('Ordered Customer')
+            ->assertSee('IT Collectability (KOL)');
     }
 
     public function test_my_requests_and_unknown_workflow_fallback_are_read_only(): void
@@ -291,32 +297,16 @@ class ApprovalQueueTest extends TestCase
             ->assertSet('mountedActions.0.name', 'details')
             ->assertSchemaComponentStateSet('summary.workflow', 'Insurance Receivable Initial Approval')
             ->assertSchemaComponentStateSet('header.summary', 'Insurance receivable')
-            ->assertSchemaComponentStateSet('approval_steps', [
-                [
-                    'step' => 'Step 1',
-                    'role' => 'BM / Branch Approver',
+            ->assertSchemaComponentStateSet('approval_steps', collect(['BM / Branch Approver', 'Staf Bisnis', 'Manager Bisnis', 'Staf Asuransi', 'Manager Asuransi'])
+                ->map(fn (string $role, int $index): array => [
+                    'step' => 'Step '.($index + 1),
+                    'role' => $role,
                     'status' => ApprovalStep::STATUS_PENDING,
                     'actor' => null,
                     'at' => null,
                     'notes' => null,
-                ],
-                [
-                    'step' => 'Step 2',
-                    'role' => 'Manager Asuransi',
-                    'status' => ApprovalStep::STATUS_PENDING,
-                    'actor' => null,
-                    'at' => null,
-                    'notes' => null,
-                ],
-                [
-                    'step' => 'Step 3',
-                    'role' => 'Manager Bisnis',
-                    'status' => ApprovalStep::STATUS_PENDING,
-                    'actor' => null,
-                    'at' => null,
-                    'notes' => null,
-                ],
-            ]);
+                ])
+                ->all());
     }
 
     private function seedDependencies(): void

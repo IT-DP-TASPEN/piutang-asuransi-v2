@@ -85,8 +85,9 @@ class E2eAuditFindingsReproTest extends TestCase
         $receivable = $this->submittedAfterOperSwitch();
         $branchApprover = $this->user('branch_approver', '002');
         app(ApprovalService::class)->approveCurrentStep(app(ApprovalService::class)->latestActiveRequest($receivable), $branchApprover);
+        app(ApprovalService::class)->approveCurrentStep(app(ApprovalService::class)->latestActiveRequest($receivable), $this->user('business_maker', '000'));
 
-        app(RejectInsuranceReceivableApprovalAction::class)->handle($receivable->refresh(), $this->user('insurance_approver', '000'), 'Data salah, input ulang.');
+        app(RejectInsuranceReceivableApprovalAction::class)->handle($receivable->refresh(), $this->user('business_approver', '000'), 'Data salah, input ulang.');
 
         $this->assertSame(InsuranceReceivable::WORKFLOW_STATUS_REJECTED, $receivable->refresh()->workflow_status);
         Queue::assertPushed(RunKolekRpaJob::class, fn (RunKolekRpaJob $job): bool => $job->operation === RunKolekRpaJob::OPERATION_RESTORE_REPAYMENT_ACCOUNT);

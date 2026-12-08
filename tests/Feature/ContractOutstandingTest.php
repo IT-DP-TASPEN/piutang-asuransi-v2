@@ -9,7 +9,6 @@ use App\Models\ApprovalRequest;
 use App\Models\BranchOffice;
 use App\Models\InsuranceReceivable;
 use App\Models\User;
-use App\Services\Approval\ApprovalService;
 use App\Services\ContractOutstanding\ContractOutstandingClient;
 use App\Services\InsuranceReceivable\CalculateEarlyTerminationSplitTopUp;
 use App\Services\InsuranceReceivable\ResolveLoanProductLsaTransactionType;
@@ -22,11 +21,13 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Validation\ValidationException;
+use Tests\Concerns\WalksApprovalChain;
 use Tests\TestCase;
 
 class ContractOutstandingTest extends TestCase
 {
     use RefreshDatabase;
+    use WalksApprovalChain;
 
     protected function setUp(): void
     {
@@ -456,7 +457,7 @@ class ContractOutstandingTest extends TestCase
     private function accountingValidationReceivable(array $attributes = []): array
     {
         $approver = $this->userWithRole('accounting_approver', '000');
-        $it = $this->userWithRole('it_user', '000');
+        $it = $this->userWithRole('it_maker', '000');
         $branch = BranchOffice::query()->where('branch_code', '001')->firstOrFail();
         $receivable = InsuranceReceivable::factory()->create([
             'branch_office_id' => $branch->id,
@@ -470,11 +471,7 @@ class ContractOutstandingTest extends TestCase
             ...$attributes,
         ]);
 
-        app(ApprovalService::class)->submit(
-            $receivable,
-            ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION,
-            $it,
-        );
+        $this->submitAccountingValidation($receivable, $it);
 
         return [$receivable->refresh(), $approver];
     }

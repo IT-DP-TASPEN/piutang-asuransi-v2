@@ -165,7 +165,8 @@ class RunKolekRpaJob implements ShouldQueue
                 && ! app(OperRepaymentAccount::class)->matches($receivable),
             // Feature gate: when off, collectability is changed by hand in Fincloud and IT confirms as usual.
             self::OPERATION_COLLECTABILITY => config('services.fincloud_web.collectability_rpa_enabled', true)
-                && $receivable->workflow_status === InsuranceReceivable::WORKFLOW_STATUS_COLLECTABILITY_CONFIRMATION_PENDING,
+                && $receivable->workflow_status === InsuranceReceivable::WORKFLOW_STATUS_COLLECTABILITY_CONFIRMATION_PENDING
+                && ! $receivable->awaitsItApproval(),
             self::OPERATION_RESTORE_REPAYMENT_ACCOUNT => in_array($receivable->workflow_status, [
                 InsuranceReceivable::WORKFLOW_STATUS_EARLY_TERMINATION_EXECUTED,
                 InsuranceReceivable::WORKFLOW_STATUS_EARLY_TERMINATION_RESOLVED,

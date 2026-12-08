@@ -13,7 +13,6 @@ use App\Models\BranchOffice;
 use App\Models\InsuranceReceivable;
 use App\Models\InsuranceReceivableInstallmentRepayment;
 use App\Models\User;
-use App\Services\Approval\ApprovalService;
 use Database\Seeders\BranchOfficeSeeder;
 use Database\Seeders\ClaimStatusSeeder;
 use Database\Seeders\InsuranceCompanySeeder;
@@ -26,11 +25,13 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
+use Tests\Concerns\WalksApprovalChain;
 use Tests\TestCase;
 
 class AccountingValidationInstallmentRepaymentTest extends TestCase
 {
     use RefreshDatabase;
+    use WalksApprovalChain;
 
     protected function setUp(): void
     {
@@ -511,7 +512,7 @@ class AccountingValidationInstallmentRepaymentTest extends TestCase
     private function accountingValidationReceivable(array $attributes = []): array
     {
         $approver = $this->userWithRole('accounting_approver', '000');
-        $it = $this->userWithRole('it_user', '000');
+        $it = $this->userWithRole('it_maker', '000');
         $branch = BranchOffice::query()->where('branch_code', '001')->firstOrFail();
         $receivable = InsuranceReceivable::factory()->create([
             'branch_office_id' => $branch->id,
@@ -526,11 +527,7 @@ class AccountingValidationInstallmentRepaymentTest extends TestCase
             ...$attributes,
         ]);
 
-        app(ApprovalService::class)->submit(
-            $receivable,
-            ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION,
-            $it,
-        );
+        $this->submitAccountingValidation($receivable, $it);
 
         return [$receivable, $approver];
     }

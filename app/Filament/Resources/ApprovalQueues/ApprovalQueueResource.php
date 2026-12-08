@@ -139,6 +139,7 @@ class ApprovalQueueResource extends Resource
             'ApproveApproval:InsuranceReceivable',
             'RejectApproval:InsuranceReceivable',
             'ReturnApproval:InsuranceReceivable',
+            'ConfirmCollectabilityChange:InsuranceReceivable',
             'ResolveEarlyTermination:InsuranceReceivable',
             'ViewAny:ClaimStatusChangeRequest',
             'Submit:ClaimStatusChangeRequest',
@@ -169,6 +170,7 @@ class ApprovalQueueResource extends Resource
     {
         return [
             ApprovalRequest::WORKFLOW_CLAIM_SUBMISSION_BRANCH => 'Insurance Receivable Initial Approval',
+            ApprovalRequest::WORKFLOW_IT_RECEIVABLE_FORMATION => 'IT Collectability (KOL)',
             ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION => 'Accounting Validation',
             ApprovalRequest::WORKFLOW_MANUAL_EARLY_TERMINATION_VERIFICATION => 'Manual Early Termination Verification',
             ApprovalRequest::WORKFLOW_CLAIM_STATUS_UPDATE => 'Claim Status Update',
@@ -327,6 +329,7 @@ class ApprovalQueueResource extends Resource
             'approve' => $adapter->canApprove($request, $user),
             'return' => $adapter->canReturn($request, $user),
             'reject' => $adapter->canReject($request, $user),
+            'returnToPreviousStep' => $adapter->canReturnToPreviousStep($request, $user),
             default => false,
         };
 
@@ -344,6 +347,7 @@ class ApprovalQueueResource extends Resource
                 'approve' => $adapter->approve($request, $user, $notes),
                 'return' => $adapter->return($request, $user, $notes),
                 'reject' => $adapter->reject($request, $user, $notes),
+                'returnToPreviousStep' => $adapter->returnToPreviousStep($request, $user, $notes),
                 default => null,
             };
         } catch (ValidationException $exception) {
@@ -420,10 +424,14 @@ class ApprovalQueueResource extends Resource
             $query->{$method}($callback);
         };
 
-        if ($user->can('ApproveApproval:InsuranceReceivable') || $user->can('RejectApproval:InsuranceReceivable') || $user->can('ReturnApproval:InsuranceReceivable')) {
+        if ($user->can('ApproveApproval:InsuranceReceivable') || $user->can('RejectApproval:InsuranceReceivable') || $user->can('ReturnApproval:InsuranceReceivable') || $user->can('ConfirmCollectabilityChange:InsuranceReceivable')) {
             $orWorkflow(fn (Builder $query) => $query
                 ->where('workflow_code', ApprovalRequest::WORKFLOW_CLAIM_SUBMISSION_BRANCH)
                 ->whereHasMorph('approvable', [InsuranceReceivable::class], fn (Builder $query) => $query->where('workflow_status', InsuranceReceivable::WORKFLOW_STATUS_SUBMITTED)));
+
+            $orWorkflow(fn (Builder $query) => $query
+                ->where('workflow_code', ApprovalRequest::WORKFLOW_IT_RECEIVABLE_FORMATION)
+                ->whereHasMorph('approvable', [InsuranceReceivable::class], fn (Builder $query) => $query->where('workflow_status', InsuranceReceivable::WORKFLOW_STATUS_COLLECTABILITY_CONFIRMATION_PENDING)));
 
             $orWorkflow(fn (Builder $query) => $query
                 ->where('workflow_code', ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION)

@@ -50,7 +50,7 @@ class DashboardWidgetsTest extends TestCase
 
     public function test_dashboard_page_renders_for_every_role(): void
     {
-        foreach (['super_admin' => '000', 'branch_maker' => '001', 'branch_approver' => '001', 'it_user' => '000', 'accounting_approver' => '000', 'auditor' => '000'] as $role => $branch) {
+        foreach (['super_admin' => '000', 'branch_maker' => '001', 'branch_approver' => '001', 'it_maker' => '000', 'accounting_approver' => '000', 'auditor' => '000'] as $role => $branch) {
             $this->actingAs($this->userWithRole($role, $branch));
             $this->get('/admin')->assertOk()->assertSee('Sign out')->assertSee(now()->translatedFormat('l, j F Y'))->assertDontSee('Welcome');
 
@@ -87,8 +87,10 @@ class DashboardWidgetsTest extends TestCase
         $this->assertSame([
             'Branch Maker' => 3,
             'BM / Branch Approver' => 1,
-            'Manager Asuransi' => 2,
+            'Staf Bisnis' => 2,
             'Manager Bisnis' => 0,
+            'Staf Asuransi' => 0,
+            'Manager Asuransi' => 0,
             'IT / RPA' => 1,
             'Accounting' => 1,
         ], $counts);
@@ -151,7 +153,7 @@ class DashboardWidgetsTest extends TestCase
 
     public function test_attention_lists_failing_receivables(): void
     {
-        $this->actingAs($this->userWithRole('it_user', '000'));
+        $this->actingAs($this->userWithRole('it_maker', '000'));
         InsuranceReceivable::factory()->create(['customer_name' => 'Budi', 'last_error_message' => 'Core banking timeout']);
 
         Livewire::test(NeedsAttentionWidget::class)
@@ -209,7 +211,7 @@ class DashboardWidgetsTest extends TestCase
             'submitted_at' => now(),
         ]);
 
-        foreach (['branch_approver', 'insurance_approver', 'business_approver'] as $i => $role) {
+        foreach (['branch_approver', 'business_maker', 'business_approver', 'insurance_maker', 'insurance_approver'] as $i => $role) {
             $request->steps()->create([
                 'step_order' => $i + 1,
                 'role_name' => $role,

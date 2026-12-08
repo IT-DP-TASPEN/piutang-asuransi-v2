@@ -28,7 +28,7 @@ class NeedsAttentionWidget extends Widget
 
     private const ACCOUNTING_ROLES = ['accounting_maker', 'accounting_approver', 'super_admin'];
 
-    private const IT_ROLES = ['it_user', 'super_admin'];
+    private const IT_ROLES = ['it_maker', 'it_approver', 'super_admin'];
 
     /** @var list<string> */
     private array $checked = [];
@@ -52,6 +52,7 @@ class NeedsAttentionWidget extends Widget
             $user->hasAnyRole(self::ACCOUNTING_ROLES) ? $this->glReconciliation() : null,
             $user->hasAnyRole(self::ACCOUNTING_ROLES) ? $this->paymentRequests() : null,
             $user->hasAnyRole(self::IT_ROLES) && $canSeeReceivables ? $this->collectability() : null,
+            $user->hasAnyRole(self::IT_ROLES) && $canSeeReceivables ? $this->itApproval() : null,
             $user->can('Create:InsuranceReceivable') && $canSeeReceivables ? $this->returned() : null,
         ]));
 
@@ -198,6 +199,7 @@ class NeedsAttentionWidget extends Widget
         $this->checked[] = 'collectability confirmation';
         $total = ReceivableDashboard::receivables()
             ->where('workflow_status', InsuranceReceivable::WORKFLOW_STATUS_COLLECTABILITY_CONFIRMATION_PENDING)
+            ->whereNot(fn ($query) => $query->awaitingItApproval())
             ->count();
 
         return $total === 0 ? null : [
@@ -206,6 +208,20 @@ class NeedsAttentionWidget extends Widget
             'detail' => 'Confirm kolek 5 and branch OPER repayment account',
             'url' => ReceivableDashboard::listUrl(InsuranceReceivable::WORKFLOW_STATUS_COLLECTABILITY_CONFIRMATION_PENDING),
             'action' => 'Review',
+        ];
+    }
+
+    private function itApproval(): ?array
+    {
+        $this->checked[] = 'IT approval';
+        $total = ReceivableDashboard::receivables()->awaitingItApproval()->count();
+
+        return $total === 0 ? null : [
+            'severity' => 'warning',
+            'title' => Str::plural('receivable', $total, prependCount: true).' waiting for IT approval',
+            'detail' => 'Staf IT verified kolek 5 and OPER; Asmen/Manajer IT to approve',
+            'url' => ApprovalQueueResource::canViewAny() ? ApprovalQueueResource::getUrl('index') : null,
+            'action' => ApprovalQueueResource::canViewAny() ? 'Open queue' : null,
         ];
     }
 

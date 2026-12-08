@@ -13,14 +13,12 @@ use App\Actions\InsuranceReceivable\ReturnInsuranceReceivableApprovalAction;
 use App\Filament\Resources\InsuranceReceivables\Pages\ListInsuranceReceivables;
 use App\Filament\Resources\InsuranceReceivables\Pages\ViewInsuranceReceivable;
 use App\Models\ApiIntegrationLog;
-use App\Models\ApprovalRequest;
 use App\Models\BranchOffice;
 use App\Models\GlToGlTransaction;
 use App\Models\InsuranceReceivable;
 use App\Models\InsuranceReceivableInstallmentRepayment;
 use App\Models\InsuranceReceivableInstallmentRepaymentAttempt;
 use App\Models\User;
-use App\Services\Approval\ApprovalService;
 use App\Services\Ckpn\CkpnWorkpaperReadinessValidator;
 use Database\Seeders\BranchOfficeSeeder;
 use Database\Seeders\ClaimStatusSeeder;
@@ -35,6 +33,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
+use Tests\Concerns\WalksApprovalChain;
 use Tests\TestCase;
 
 /**
@@ -43,6 +42,7 @@ use Tests\TestCase;
 class AccountingValidationRecoveryRiskTest extends TestCase
 {
     use RefreshDatabase;
+    use WalksApprovalChain;
 
     private const LOAN_URL = 'http://core.test/inquiry/detail/loan';
 
@@ -84,7 +84,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     public function test_av_submitter_with_approver_role_cannot_post_repayment_via_retry(): void
     {
         $approver = $this->userWithRoles(['accounting_approver']);
-        $itApprover = $this->userWithRoles(['it_user', 'accounting_approver']);
+        $itApprover = $this->userWithRoles(['it_maker', 'accounting_approver']);
         $receivable = $this->accountingValidationReceivable($itApprover);
         $this->fakeCore(
             repayment: [['responseCode' => '51', 'description' => 'REJECTED', 'data' => []], $this->ok(['journalId' => 'J-OWN'])],
@@ -105,7 +105,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     {
         $approver = $this->userWithRoles(['accounting_approver']);
         $otherApprover = $this->userWithRoles(['accounting_approver']);
-        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         $this->fakeCore(repayment: [], gl: fn () => Http::response('', 504), history: [$this->payment('2026-06-20', '1500.00', 'J-AUTODEBIT')], nextDueDate: '20260614');
 
         $this->swallow(fn () => app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $approver));
@@ -121,7 +121,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     {
         $approver = $this->userWithRoles(['accounting_approver']);
         $otherApprover = $this->userWithRoles(['accounting_approver']);
-        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         $rejectError = null;
         $this->fakeCore(repayment: [], gl: function () use ($receivable, $otherApprover, &$rejectError) {
             $rejectError = $this->swallow(fn () => app(RejectInsuranceReceivableApprovalAction::class)->handle($receivable->fresh(), $otherApprover, 'parallel reject'));
@@ -139,7 +139,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     public function test_malformed_post_repayment_inquiry_leaves_a_recovery_path(): void
     {
         $approver = $this->userWithRoles(['accounting_approver']);
-        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         $this->fakeCore(repayment: [$this->ok(['journalId' => 'J-OWN'])], gl: fn () => Http::response($this->ok()), history: [], malformedAfterPost: true);
 
         $this->swallow(fn () => app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $approver));
@@ -154,7 +154,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     {
         Carbon::setTestNow(Carbon::parse('2026-06-30 23:50:00', 'Asia/Jakarta'));
         $approver = $this->userWithRoles(['accounting_approver']);
-        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         $this->fakeCore(
             repayment: [$this->ok(['journalId' => 'J-OWN'])],
             gl: fn () => Http::sequence()->push(['responseCode' => '51', 'description' => 'REJECTED', 'data' => []])->whenEmpty(Http::response($this->ok())),
@@ -186,7 +186,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     public function test_resolved_ambiguous_repayment_journal_is_not_refunded_to_the_debtor(): void
     {
         $approver = $this->userWithRoles(['accounting_approver']);
-        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         $this->fakeCore(
             repayment: [['responseCode' => '07', 'description' => 'IN PROGRESS', 'data' => []]],
             gl: fn () => Http::response($this->ok()),
@@ -221,7 +221,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
             'date_of_death' => '2026-06-14',
             'status' => InsuranceReceivableInstallmentRepayment::STATUS_EXECUTED,
         ])->attempts()->create(['attempt_no' => 1, 'reference_number' => 'IRREP9-9001', 'request_payload' => [], 'status' => 'success', 'journal_id' => 'J-EARLIER']);
-        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         $this->fakeCore(
             repayment: [],
             gl: fn () => Http::response($this->ok()),
@@ -239,7 +239,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     public function test_reject_after_a_declined_refund_opens_a_follow_up_listing_the_owed_journal(): void
     {
         $approver = $this->userWithRoles(['accounting_approver']);
-        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         $this->fakeCore(
             repayment: [$this->ok(['journalId' => 'J-OWN'])],
             gl: fn () => Http::response(['responseCode' => '51', 'description' => 'REJECTED', 'data' => []]),
@@ -278,7 +278,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     public function test_reject_lists_an_owed_refund_that_was_never_attempted(): void
     {
         $approver = $this->userWithRoles(['accounting_approver']);
-        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         $this->postedRepayment($receivable, 'J-OWN');
         $log = $this->historyLog($receivable, [
             $this->payment('2026-06-10', '1500.00', 'J-BEFORE-DEATH'),
@@ -297,9 +297,9 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     public function test_reject_without_installment_opens_a_follow_up_only_when_a_refund_is_owed(): void
     {
         $approver = $this->userWithRoles(['accounting_approver']);
-        $nothingOwed = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $nothingOwed = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         $this->historyLog($nothingOwed, [$this->payment('2026-06-10', '1500.00', 'J-BEFORE-DEATH')]);
-        $owed = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $owed = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         $this->historyLog($owed, [$this->payment('2026-06-20', '1500.00', 'J-AUTODEBIT')]);
 
         app(RejectInsuranceReceivableApprovalAction::class)->handle($nothingOwed, $approver, 'Duplicate.');
@@ -313,7 +313,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     public function test_reject_without_history_for_this_loan_marks_refunds_not_assessed(): void
     {
         $approver = $this->userWithRoles(['accounting_approver']);
-        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         $this->historyLog($receivable, [$this->payment('2026-06-20', '1500.00', 'J-OTHER-LOAN')], primary: '3019999999999999');
 
         app(RejectInsuranceReceivableApprovalAction::class)->handle($receivable, $approver, 'Cannot be formed.');
@@ -327,7 +327,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     public function test_declined_refund_missing_from_the_refreshed_history_is_carried_into_the_follow_up(): void
     {
         $approver = $this->userWithRoles(['accounting_approver']);
-        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         $this->failedRefund($receivable, 'J-GONE');
         $this->historyLog($receivable, []);
 
@@ -339,7 +339,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     public function test_closing_a_follow_up_needs_notes_capture_and_a_disposition_per_journal(): void
     {
         $approver = $this->userWithRoles(['accounting_approver']);
-        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         $this->historyLog($receivable, [$this->payment('2026-06-20', '1500.00', 'J-AUTODEBIT')]);
         app(RejectInsuranceReceivableApprovalAction::class)->handle($receivable, $approver, 'Cannot be formed.');
         Livewire::actingAs($approver)->test(ListInsuranceReceivables::class)
@@ -351,7 +351,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
             fn () => app(CloseAccountingFollowUpAction::class)->handle($receivable->refresh(), $user, $notes, $capturePath ?? $capture, $dispositions),
         );
 
-        $this->assertSame('authorization', $close($this->userWithRoles(['it_user']), 'Refunded.', $refunded));
+        $this->assertSame('authorization', $close($this->userWithRoles(['it_maker']), 'Refunded.', $refunded));
         $this->assertSame('notes', $close($approver, ' ', $refunded));
         $this->assertSame('capture', $close($approver, 'Refunded.', $refunded, 'elsewhere/capture.png'));
         $this->assertSame('dispositions', $close($approver, 'Refunded.', []));
@@ -370,7 +370,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     {
         Storage::fake(InsuranceReceivable::DOCUMENT_DISK);
         $approver = $this->userWithRoles(['accounting_approver']);
-        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         $this->historyLog($receivable, [$this->payment('2026-06-20', '1500.00', 'J-AUTODEBIT')]);
         app(RejectInsuranceReceivableApprovalAction::class)->handle($receivable, $approver, 'Cannot be formed.');
 
@@ -392,8 +392,8 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     public function test_open_follow_up_blocks_a_new_receivable_and_refunds_of_an_earlier_draft_for_the_loan(): void
     {
         $approver = $this->userWithRoles(['accounting_approver']);
-        $draftEarlier = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
-        $rejected = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $draftEarlier = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
+        $rejected = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         $this->historyLog($rejected, [$this->payment('2026-06-20', '1500.00', 'J-AUTODEBIT')]);
         app(RejectInsuranceReceivableApprovalAction::class)->handle($rejected, $approver, 'Cannot be formed.');
         $maker = User::factory()->create(['branch_office_id' => BranchOffice::query()->where('branch_code', '001')->value('id')]);
@@ -421,7 +421,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
         ]);
         $earlier->stageLogs()->create(['event' => 'accounting_follow_up_opened', 'metadata' => ['owed' => [['journal_number' => 'J-MANUAL']]]]);
         $earlier->stageLogs()->create(['event' => 'accounting_follow_up_closed', 'metadata' => ['dispositions' => [['journal_number' => 'J-MANUAL', 'disposition' => CloseAccountingFollowUpAction::DISPOSITION_REFUNDED_MANUALLY, 'core_reference' => 'J-HAND']]]]);
-        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         $this->fakeCore(repayment: [], gl: fn () => Http::response($this->ok()), history: [
             $this->payment('2026-06-20', '1500.00', 'J-REFUNDED'),
             $this->payment('2026-06-25', '1500.00', 'J-MANUAL'),
@@ -439,7 +439,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     public function test_unsettled_refund_of_another_receivable_blocks_refunding_the_same_journal(): void
     {
         $approver = $this->userWithRoles(['accounting_approver']);
-        $other = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $other = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         GlToGlTransaction::query()->create([
             'insurance_receivable_id' => $other->id,
             'purpose' => GlToGlTransaction::PURPOSE_POST_DEATH_AUTODEBIT_REFUND,
@@ -448,7 +448,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
             'status' => GlToGlTransaction::STATUS_UNKNOWN_TIMEOUT,
             'resolution_status' => GlToGlTransaction::RESOLUTION_STATUS_RECONCILIATION_REQUIRED,
         ]);
-        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         $this->fakeCore(repayment: [], gl: fn () => Http::response($this->ok()), history: [$this->payment('2026-06-20', '1500.00', 'J-AUTODEBIT')], nextDueDate: '20260614');
 
         $this->swallow(fn () => app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $approver));
@@ -460,7 +460,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     public function test_journal_settled_by_one_follow_up_cannot_be_refunded_again_through_another(): void
     {
         $approver = $this->userWithRoles(['accounting_approver']);
-        [$first, $second] = [$this->accountingValidationReceivable($this->userWithRoles(['it_user'])), $this->accountingValidationReceivable($this->userWithRoles(['it_user']))];
+        [$first, $second] = [$this->accountingValidationReceivable($this->userWithRoles(['it_maker'])), $this->accountingValidationReceivable($this->userWithRoles(['it_maker']))];
         foreach ([$first, $second] as $receivable) {
             $this->historyLog($receivable, [$this->payment('2026-06-20', '1500.00', 'J-AUTODEBIT')]);
             app(RejectInsuranceReceivableApprovalAction::class)->handle($receivable, $approver, 'Duplicate.');
@@ -477,7 +477,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     public function test_reject_is_blocked_while_another_receivable_of_the_loan_has_an_unsettled_refund(): void
     {
         $approver = $this->userWithRoles(['accounting_approver']);
-        $other = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $other = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         GlToGlTransaction::query()->create([
             'insurance_receivable_id' => $other->id,
             'purpose' => GlToGlTransaction::PURPOSE_POST_DEATH_AUTODEBIT_REFUND,
@@ -486,7 +486,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
             'status' => GlToGlTransaction::STATUS_UNKNOWN_TIMEOUT,
             'resolution_status' => GlToGlTransaction::RESOLUTION_STATUS_RECONCILIATION_REQUIRED,
         ]);
-        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         $this->historyLog($receivable, [$this->payment('2026-06-20', '1500.00', 'J-AUTODEBIT')]);
 
         $this->assertSame('post_death_refund', $this->swallowKey(fn () => app(RejectInsuranceReceivableApprovalAction::class)->handle($receivable, $approver, 'Duplicate.')));
@@ -497,7 +497,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     public function test_unsettled_installment_of_another_receivable_blocks_refunds_and_reject(): void
     {
         $approver = $this->userWithRoles(['accounting_approver']);
-        $other = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $other = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         $other->installmentRepayment()->create([
             'account_number' => '3010000000000001',
             'branch_code' => '001',
@@ -506,7 +506,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
             'date_of_death' => '2026-06-14',
             'status' => InsuranceReceivableInstallmentRepayment::STATUS_VERIFICATION_FAILED_AFTER_EXECUTION,
         ])->attempts()->create(['attempt_no' => 1, 'reference_number' => 'IRREP9-9001', 'request_payload' => [], 'status' => 'success']);
-        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         $this->fakeCore(repayment: [], gl: fn () => Http::response($this->ok()), history: [$this->payment('2026-06-30', '1500.00', 'J-OTHER-OPER')], nextDueDate: '20260614');
 
         $this->swallow(fn () => app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $approver));
@@ -520,7 +520,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     public function test_unassessed_follow_up_cannot_close_with_no_journals_without_confirmation(): void
     {
         $approver = $this->userWithRoles(['accounting_approver']);
-        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         app(RejectInsuranceReceivableApprovalAction::class)->handle($receivable, $approver, 'Cannot be formed.');
 
         $this->assertSame('dispositions', $this->swallowKey(fn () => app(CloseAccountingFollowUpAction::class)->handle(
@@ -535,7 +535,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     public function test_av_submitter_with_approver_role_cannot_close_the_follow_up(): void
     {
         $approver = $this->userWithRoles(['accounting_approver']);
-        $itApprover = $this->userWithRoles(['it_user', 'accounting_approver']);
+        $itApprover = $this->userWithRoles(['it_maker', 'accounting_approver']);
         $receivable = $this->accountingValidationReceivable($itApprover);
         $this->historyLog($receivable, [$this->payment('2026-06-20', '1500.00', 'J-AUTODEBIT')]);
         app(RejectInsuranceReceivableApprovalAction::class)->handle($receivable, $approver, 'Cannot be formed.');
@@ -550,7 +550,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     public function test_refund_stuck_pending_can_be_resolved_after_core_settles(): void
     {
         $approver = $this->userWithRoles(['accounting_approver']);
-        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         GlToGlTransaction::query()->create([
             'insurance_receivable_id' => $receivable->id,
             'purpose' => GlToGlTransaction::PURPOSE_POST_DEATH_AUTODEBIT_REFUND,
@@ -573,7 +573,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     public function test_installment_repayment_stuck_processing_can_be_resolved_after_core_settles(): void
     {
         $approver = $this->userWithRoles(['accounting_approver']);
-        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         $receivable->installmentRepayment()->create([
             'account_number' => '3010000000000001',
             'branch_code' => '001',
@@ -594,7 +594,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     public function test_resolving_a_repayment_as_posted_requires_journal_and_capture(): void
     {
         $approver = $this->userWithRoles(['accounting_approver']);
-        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         $this->fakeCore(repayment: [['responseCode' => '07', 'description' => 'IN PROGRESS', 'data' => []]], gl: fn () => Http::response($this->ok()), history: []);
         $this->swallow(fn () => app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $approver));
         $this->repaymentPosted = true;
@@ -609,7 +609,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     public function test_ambiguous_repayment_resolved_not_posted_after_settling_can_be_retried(): void
     {
         $approver = $this->userWithRoles(['accounting_approver']);
-        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         $this->fakeCore(repayment: [['responseCode' => '07', 'description' => 'IN PROGRESS', 'data' => []], $this->ok(['journalId' => 'J-OWN'])], gl: fn () => Http::response($this->ok()), history: []);
         $this->swallow(fn () => app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $approver));
         $notPosted = fn () => $this->swallow(fn () => app(ResolveInstallmentRepaymentAction::class)->handle(
@@ -631,7 +631,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     public function test_unknown_refund_resolved_as_posted_lets_accounting_validation_finish(): void
     {
         $approver = $this->userWithRoles(['accounting_approver']);
-        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         $this->fakeCore(repayment: [], gl: fn () => Http::sequence()->push('', 504)->whenEmpty(Http::response($this->ok())), history: [$this->payment('2026-06-20', '1500.00', 'J-AUTODEBIT')], nextDueDate: '20260614');
         $this->swallow(fn () => app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $approver));
 
@@ -649,7 +649,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     {
         Carbon::setTestNow(Carbon::parse('2026-06-30 23:50:00', 'Asia/Jakarta'));
         $approver = $this->userWithRoles(['accounting_approver']);
-        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         $this->fakeCore(repayment: [], gl: fn () => Http::response(['responseCode' => '07', 'description' => 'IN PROGRESS', 'data' => []]), history: [$this->payment('2026-06-20', '1500.00', 'J-AUTODEBIT')], nextDueDate: '20260614');
         $this->swallow(fn () => app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $approver));
         $this->assertSame(GlToGlTransaction::STATUS_UNKNOWN_TIMEOUT, $this->refund()?->status);
@@ -665,7 +665,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     public function test_repayment_posted_without_journal_is_not_refunded_to_the_debtor(): void
     {
         $approver = $this->userWithRoles(['accounting_approver']);
-        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         $this->fakeCore(repayment: [$this->ok()], gl: fn () => Http::response($this->ok()), history: [$this->payment('2026-06-30', '1500.00', 'J-OWN')]);
 
         $this->swallow(fn () => app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $approver));
@@ -677,7 +677,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     public function test_not_posted_repayment_retries_after_installment_amount_changed(): void
     {
         $approver = $this->userWithRoles(['accounting_approver']);
-        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_user']));
+        $receivable = $this->accountingValidationReceivable($this->userWithRoles(['it_maker']));
         $this->fakeCore(repayment: [['responseCode' => '07', 'description' => 'IN PROGRESS', 'data' => []], $this->ok(['journalId' => 'J-OWN'])], gl: fn () => Http::response($this->ok()), history: []);
         $this->swallow(fn () => app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $approver));
         Carbon::setTestNow(now()->addMinutes(16));
@@ -693,7 +693,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
     public function test_av_submitter_with_approver_role_cannot_resolve_the_refund(): void
     {
         $approver = $this->userWithRoles(['accounting_approver']);
-        $itApprover = $this->userWithRoles(['it_user', 'accounting_approver']);
+        $itApprover = $this->userWithRoles(['it_maker', 'accounting_approver']);
         $receivable = $this->accountingValidationReceivable($itApprover);
         $this->fakeCore(repayment: [], gl: fn () => Http::response('', 504), history: [$this->payment('2026-06-20', '1500.00', 'J-AUTODEBIT')], nextDueDate: '20260614');
         $this->swallow(fn () => app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $approver));
@@ -842,7 +842,7 @@ class AccountingValidationRecoveryRiskTest extends TestCase
             'date_of_death' => '2026-06-14',
         ]);
 
-        app(ApprovalService::class)->submit($receivable, ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION, $submitter);
+        $this->submitAccountingValidation($receivable, $submitter);
 
         return $receivable;
     }

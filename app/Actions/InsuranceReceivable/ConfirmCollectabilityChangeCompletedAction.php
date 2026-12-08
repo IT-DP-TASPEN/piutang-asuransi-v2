@@ -23,6 +23,7 @@ class ConfirmCollectabilityChangeCompletedAction
 
     public function handle(InsuranceReceivable $insuranceReceivable, User $user): InsuranceReceivable
     {
+        $this->backfillItRequest($insuranceReceivable, $user);
         $this->assertConfirmable($insuranceReceivable, $user);
 
         $this->stageLogger->log(
@@ -94,19 +95,15 @@ class ConfirmCollectabilityChangeCompletedAction
                 ->whereKey($receivable->getKey())
                 ->lockForUpdate()
                 ->firstOrFail();
-            $this->assertConfirmable($locked, $user);
+            $approvalRequest = $this->assertConfirmable($locked, $user);
 
-            $approvalRequest = $this->approvalService->submit(
-                approvable: $locked,
-                workflowCode: ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION,
-                actor: $user,
-                notes: 'Fresh collectability 5 and branch OPER repayment account validated by IT.',
-                metadata: $freshValues,
+            $this->approvalService->approveCurrentStep(
+                $approvalRequest,
+                $user,
+                'Fresh collectability 5 and branch OPER repayment account verified by IT.',
             );
 
-            $fromStatus = $locked->workflow_status;
             $locked->forceFill([
-                'workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_ACCOUNTING_VALIDATION,
                 'system_status' => InsuranceReceivable::SYSTEM_STATUS_INQUIRY_COMPLETED,
                 'last_error_message' => null,
             ])->save();
@@ -114,9 +111,9 @@ class ConfirmCollectabilityChangeCompletedAction
             $this->stageLogger->log(
                 receivable: $locked,
                 event: 'collectability_change_confirmed',
-                fromStatus: $fromStatus,
-                toStatus: InsuranceReceivable::WORKFLOW_STATUS_ACCOUNTING_VALIDATION,
-                description: 'IT verified fresh collectability 5 and branch OPER repayment account. Accounting approval requested.',
+                fromStatus: $locked->workflow_status,
+                toStatus: $locked->workflow_status,
+                description: 'IT verified fresh collectability 5 and branch OPER repayment account. IT manager approval requested.',
                 metadata: $freshValues,
                 actor: $user,
                 approvalRequest: $approvalRequest,
@@ -127,7 +124,28 @@ class ConfirmCollectabilityChangeCompletedAction
         });
     }
 
-    private function assertConfirmable(InsuranceReceivable $receivable, User $user): void
+    /**
+     * Receivables that reached IT before Phase 2 have no IT request. The confirming user opens it (logged as actor), but
+     * it carries no submitter so maker-checker still lets that user act on the Staf IT step.
+     */
+    private function backfillItRequest(InsuranceReceivable $receivable, User $user): void
+    {
+        if (! $user->can('confirmCollectabilityChange', $receivable)
+            || $receivable->workflow_status !== InsuranceReceivable::WORKFLOW_STATUS_COLLECTABILITY_CONFIRMATION_PENDING
+            || $this->approvalService->latestActiveRequest($receivable, ApprovalRequest::WORKFLOW_IT_RECEIVABLE_FORMATION) instanceof ApprovalRequest) {
+            return;
+        }
+
+        $this->approvalService->submit(
+            approvable: $receivable,
+            workflowCode: ApprovalRequest::WORKFLOW_IT_RECEIVABLE_FORMATION,
+            actor: $user,
+            notes: 'backfilled for pre-Phase-2 receivable',
+            metadata: ['backfilled' => 'backfilled for pre-Phase-2 receivable'],
+        )->forceFill(['submitted_by' => null])->save();
+    }
+
+    private function assertConfirmable(InsuranceReceivable $receivable, User $user): ApprovalRequest
     {
         if (! $user->can('confirmCollectabilityChange', $receivable)) {
             throw ValidationException::withMessages([
@@ -146,6 +164,18 @@ class ConfirmCollectabilityChangeCompletedAction
                 'workflow_status' => 'Receivable is not waiting for collectability confirmation.',
             ]);
         }
+
+        $request = $this->approvalService->latestActiveRequest($receivable, ApprovalRequest::WORKFLOW_IT_RECEIVABLE_FORMATION);
+
+        if (! $request instanceof ApprovalRequest
+            || ! $this->approvalService->currentPendingStep($request)->isVerification()
+            || ! $this->approvalService->canActOnCurrentStep($request, $user)) {
+            throw ValidationException::withMessages([
+                'approval' => 'This receivable is not waiting for your IT verification.',
+            ]);
+        }
+
+        return $request;
     }
 
     private function latestApiLog(InsuranceReceivable $receivable): ?ApiIntegrationLog

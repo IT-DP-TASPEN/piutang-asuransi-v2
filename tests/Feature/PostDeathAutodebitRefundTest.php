@@ -3,12 +3,10 @@
 namespace Tests\Feature;
 
 use App\Actions\InsuranceReceivable\ApproveInsuranceReceivableApprovalAction;
-use App\Models\ApprovalRequest;
 use App\Models\BranchOffice;
 use App\Models\GlToGlTransaction;
 use App\Models\InsuranceReceivable;
 use App\Models\User;
-use App\Services\Approval\ApprovalService;
 use Database\Seeders\BranchOfficeSeeder;
 use Database\Seeders\ClaimStatusSeeder;
 use Database\Seeders\InsuranceCompanySeeder;
@@ -18,11 +16,13 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Validation\ValidationException;
+use Tests\Concerns\WalksApprovalChain;
 use Tests\TestCase;
 
 class PostDeathAutodebitRefundTest extends TestCase
 {
     use RefreshDatabase;
+    use WalksApprovalChain;
 
     private const GL_URL = 'http://core.test/trx/transfer/gl-to-gl';
 
@@ -193,7 +193,7 @@ class PostDeathAutodebitRefundTest extends TestCase
     private function accountingValidationReceivable(): array
     {
         $approver = $this->userWithRole('accounting_approver', '000');
-        $it = $this->userWithRole('it_user', '000');
+        $it = $this->userWithRole('it_maker', '000');
         $branch = BranchOffice::query()->where('branch_code', '001')->firstOrFail();
         $receivable = InsuranceReceivable::factory()->create([
             'branch_office_id' => $branch->id,
@@ -208,7 +208,7 @@ class PostDeathAutodebitRefundTest extends TestCase
             'date_of_death' => '2026-06-14',
         ]);
 
-        app(ApprovalService::class)->submit($receivable, ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION, $it);
+        $this->submitAccountingValidation($receivable, $it);
 
         return [$receivable, $approver];
     }

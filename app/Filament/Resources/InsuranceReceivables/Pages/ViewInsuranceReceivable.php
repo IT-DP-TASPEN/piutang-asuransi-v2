@@ -22,6 +22,8 @@ use App\Actions\InsuranceReceivable\SubmitManualEarlyTerminationConfirmationActi
 use App\Filament\Resources\ApiIntegrationLogs\ApiIntegrationLogResource;
 use App\Filament\Resources\InsuranceReceivables\InsuranceReceivableResource;
 use App\Jobs\RunKolekRpaJob;
+use App\Models\ApprovalRequest;
+use App\Models\ApprovalStep;
 use App\Models\ClaimStatus;
 use App\Models\ClaimStatusChangeRequest;
 use App\Models\EarlyTerminationTransaction;
@@ -57,6 +59,7 @@ class ViewInsuranceReceivable extends ViewRecord
                 ->visible(fn (): bool => auth()->user()?->can('update', $this->getRecord()) ?? false),
             ActionGroup::make([
                 $this->approveAction(),
+                $this->returnToPreviousStepAction(),
                 $this->rejectAction(),
                 $this->returnAction(),
             ])
@@ -108,15 +111,9 @@ class ViewInsuranceReceivable extends ViewRecord
     private function approveAction(): Action
     {
         return Action::make('approveApproval')
-            ->label('Approve')
+            ->label(fn (): string => $this->currentApprovalStep()?->isVerification() ? 'Verifikasi' : 'Approve')
             ->requiresConfirmation()
-            ->visible(fn (): bool => (auth()->user()?->can('approveApproval', $this->getRecord()) ?? false)
-                && ! $this->getRecord()->isTerminal()
-                && $this->canActOnCurrentApproval()
-                && in_array($this->getRecord()->workflow_status, [
-                    InsuranceReceivable::WORKFLOW_STATUS_SUBMITTED,
-                    InsuranceReceivable::WORKFLOW_STATUS_ACCOUNTING_VALIDATION,
-                ], true))
+            ->visible(fn (): bool => $this->canApproveCurrentStep())
             ->form([
                 Textarea::make('notes')->maxLength(65535),
             ])
@@ -137,6 +134,29 @@ class ViewInsuranceReceivable extends ViewRecord
                         ->body($e->getMessage())
                         ->send();
                 }
+            });
+    }
+
+    private function returnToPreviousStepAction(): Action
+    {
+        return Action::make('returnToPreviousStep')
+            ->label('Kembalikan ke step sebelumnya')
+            ->color('warning')
+            ->requiresConfirmation()
+            ->visible(fn (): bool => $this->canReturnToPreviousStep())
+            ->form([
+                Textarea::make('notes')->required()->maxLength(65535),
+            ])
+            ->action(function (array $data): void {
+                $user = auth()->user();
+
+                if (! $user instanceof User) {
+                    abort(403);
+                }
+
+                app(ReturnInsuranceReceivableApprovalAction::class)->returnToPreviousStep($this->getRecord(), $user, $data['notes'] ?? null);
+
+                Notification::make()->success()->title('Returned to the previous step')->send();
             });
     }
 
@@ -646,7 +666,8 @@ class ViewInsuranceReceivable extends ViewRecord
             ->modalDescription('Before confirming, approve the RPA collectability change (5, Manual) in Fincloud. Fresh loan inquiry verifies collectability 5 and the branch OPER repayment account.')
             ->visible(fn (): bool => (auth()->user()?->can('confirmCollectabilityChange', $this->getRecord()) ?? false)
                 && ! $this->getRecord()->isTerminal()
-                && $this->getRecord()->workflow_status === InsuranceReceivable::WORKFLOW_STATUS_COLLECTABILITY_CONFIRMATION_PENDING)
+                && $this->getRecord()->workflow_status === InsuranceReceivable::WORKFLOW_STATUS_COLLECTABILITY_CONFIRMATION_PENDING
+                && $this->awaitsItVerification())
             ->action(function (): void {
                 $user = auth()->user();
 
@@ -787,11 +808,59 @@ class ViewInsuranceReceivable extends ViewRecord
         ], true);
 
         $canAct = $this->canActOnCurrentApproval();
-        $canApprove = ($user?->can('approveApproval', $record) ?? false) && ! $record->isTerminal() && $approvalPending && $canAct;
         $canReject = ($user?->can('rejectApproval', $record) ?? false) && ! $record->isTerminal() && $approvalPending && $canAct;
         $canReturn = ($user?->can('returnApproval', $record) ?? false) && ! $record->isTerminal() && $approvalPending && $canAct;
 
-        return $canApprove || $canReject || $canReturn;
+        return $this->canApproveCurrentStep() || $this->canReturnToPreviousStep() || $canReject || $canReturn;
+    }
+
+    /**
+     * Approve/Verifikasi on the claim, IT and Accounting chains. The IT staff step runs Confirm Collectability instead.
+     */
+    private function canApproveCurrentStep(): bool
+    {
+        $record = $this->getRecord();
+        $request = app(ApprovalService::class)->latestActiveRequest($record);
+
+        return $request !== null
+            && (auth()->user()?->can('approveApproval', $record) ?? false)
+            && ! $record->isTerminal()
+            && $this->canActOnCurrentApproval()
+            && InsuranceReceivable::approvalWorkflowStatus($request->workflow_code) === $record->workflow_status
+            && ! ($request->workflow_code === ApprovalRequest::WORKFLOW_IT_RECEIVABLE_FORMATION && $this->currentApprovalStep()?->isVerification());
+    }
+
+    private function canReturnToPreviousStep(): bool
+    {
+        $user = auth()->user();
+        $record = $this->getRecord();
+        $request = app(ApprovalService::class)->latestActiveRequest($record);
+
+        return $user instanceof User
+            && $request !== null
+            && $user->can('returnApproval', $record)
+            && ! $record->isTerminal()
+            && InsuranceReceivable::approvalWorkflowStatus($request->workflow_code) === $record->workflow_status
+            && app(ApprovalService::class)->canReturnToPreviousStep($request, $user);
+    }
+
+    /**
+     * Staf IT's step, or a pre-Phase-2 receivable with no IT request yet (Confirm backfills it).
+     */
+    private function awaitsItVerification(): bool
+    {
+        if (app(ApprovalService::class)->latestActiveRequest($this->getRecord(), ApprovalRequest::WORKFLOW_IT_RECEIVABLE_FORMATION) === null) {
+            return true;
+        }
+
+        return $this->currentApprovalStep()?->isVerification() === true && $this->canActOnCurrentApproval();
+    }
+
+    private function currentApprovalStep(): ?ApprovalStep
+    {
+        $request = app(ApprovalService::class)->latestActiveRequest($this->getRecord());
+
+        return $request?->steps()->where('status', ApprovalStep::STATUS_PENDING)->orderBy('step_order')->first();
     }
 
     private function hasVisibleSystemActions(): bool

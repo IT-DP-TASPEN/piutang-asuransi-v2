@@ -47,6 +47,16 @@ abstract class BaseApprovalQueueWorkflowAdapter implements ApprovalQueueWorkflow
         return false;
     }
 
+    public function canReturnToPreviousStep(ApprovalRequest $request, User $user): bool
+    {
+        return false;
+    }
+
+    public function approveLabel(ApprovalRequest $request): string
+    {
+        return 'Approve';
+    }
+
     public function approve(ApprovalRequest $request, User $user, ?string $notes = null): void
     {
         $this->unsupported();
@@ -58,6 +68,11 @@ abstract class BaseApprovalQueueWorkflowAdapter implements ApprovalQueueWorkflow
     }
 
     public function reject(ApprovalRequest $request, User $user, ?string $notes = null): void
+    {
+        $this->unsupported();
+    }
+
+    public function returnToPreviousStep(ApprovalRequest $request, User $user, ?string $notes = null): void
     {
         $this->unsupported();
     }

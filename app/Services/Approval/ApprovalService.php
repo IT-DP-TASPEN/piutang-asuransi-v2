@@ -21,10 +21,17 @@ class ApprovalService
     private const WORKFLOW_STEPS = [
         ApprovalRequest::WORKFLOW_CLAIM_SUBMISSION_BRANCH => [
             ['role_name' => 'branch_approver'],
-            ['role_name' => 'insurance_approver'],
+            ['role_name' => 'business_maker'],
             ['role_name' => 'business_approver'],
+            ['role_name' => 'insurance_maker'],
+            ['role_name' => 'insurance_approver'],
+        ],
+        ApprovalRequest::WORKFLOW_IT_RECEIVABLE_FORMATION => [
+            ['role_name' => 'it_maker'],
+            ['role_name' => 'it_approver'],
         ],
         ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION => [
+            ['role_name' => 'accounting_maker'],
             ['role_name' => 'accounting_approver'],
         ],
         ApprovalRequest::WORKFLOW_MANUAL_EARLY_TERMINATION_VERIFICATION => [
@@ -141,6 +148,61 @@ class ApprovalService
             action: 'returned',
             notes: $notes,
         );
+    }
+
+    /**
+     * Sends the request back one step: the earlier step is pending again and the request stays submitted.
+     */
+    public function returnToPreviousStep(ApprovalRequest $request, User $actor, string $notes): ApprovalRequest
+    {
+        return DB::transaction(function () use ($request, $actor, $notes): ApprovalRequest {
+            $request = ApprovalRequest::query()
+                ->whereKey($request->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
+            $step = $this->currentPendingStep($request);
+            $this->assertCanActOnStep($step, $actor);
+            $previous = $this->previousStep($step);
+
+            if (! $previous instanceof ApprovalStep) {
+                throw ValidationException::withMessages([
+                    'approval' => 'This is the first approval step; there is no previous step to return to.',
+                ]);
+            }
+
+            $previous->forceFill([
+                'status' => ApprovalStep::STATUS_PENDING,
+                'acted_by' => null,
+                'acted_at' => null,
+                'notes' => null,
+            ])->save();
+
+            $this->writeLog($request, $actor, 'returned_to_previous_step', $notes, [
+                'step_id' => $step->id,
+                'step_order' => $step->step_order,
+                'role_name' => $step->role_name,
+                'to_step_id' => $previous->id,
+                'to_step_order' => $previous->step_order,
+                'to_role_name' => $previous->role_name,
+            ]);
+
+            return $request->refresh();
+        });
+    }
+
+    public function canReturnToPreviousStep(ApprovalRequest $request, User $actor): bool
+    {
+        return $this->canActOnCurrentStep($request, $actor)
+            && $this->previousStep($this->currentPendingStep($request)) instanceof ApprovalStep;
+    }
+
+    private function previousStep(ApprovalStep $step): ?ApprovalStep
+    {
+        return $step->approvalRequest->steps()
+            ->where('step_order', '<', $step->step_order)
+            ->where('status', ApprovalStep::STATUS_APPROVED)
+            ->orderByDesc('step_order')
+            ->first();
     }
 
     public function latestActiveRequest(Model $approvable, ?string $workflowCode = null): ?ApprovalRequest

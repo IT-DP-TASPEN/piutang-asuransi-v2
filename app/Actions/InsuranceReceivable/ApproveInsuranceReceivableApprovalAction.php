@@ -15,6 +15,7 @@ class ApproveInsuranceReceivableApprovalAction
     public function __construct(
         private readonly ApprovalService $approvalService,
         private readonly ApproveAccountingValidationAction $approveAccountingValidationAction,
+        private readonly ConfirmCollectabilityChangeCompletedAction $confirmCollectabilityChangeAction,
         private readonly PerformLoanInquiryAction $loanInquiryAction,
         private readonly OperRepaymentAccount $operAccount,
         private readonly InsuranceReceivableStageLogger $stageLogger,
@@ -35,6 +36,13 @@ class ApproveInsuranceReceivableApprovalAction
         }
 
         $request = $this->activeRequestFor($insuranceReceivable);
+
+        // The IT staff verification is the fresh-inquiry confirmation; it has its own permission and checks.
+        if ($request->workflow_code === ApprovalRequest::WORKFLOW_IT_RECEIVABLE_FORMATION
+            && $this->approvalService->currentPendingStep($request)->isVerification()) {
+            return $this->confirmCollectabilityChangeAction->handle($insuranceReceivable, $user);
+        }
+
         $this->assertCanApprove($insuranceReceivable, $request, $user);
 
         if ($request->workflow_code === ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION) {
@@ -107,11 +115,7 @@ class ApproveInsuranceReceivableApprovalAction
             ]);
         }
 
-        $expectedStatus = match ($request->workflow_code) {
-            ApprovalRequest::WORKFLOW_CLAIM_SUBMISSION_BRANCH => InsuranceReceivable::WORKFLOW_STATUS_SUBMITTED,
-            ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION => InsuranceReceivable::WORKFLOW_STATUS_ACCOUNTING_VALIDATION,
-            default => null,
-        };
+        $expectedStatus = InsuranceReceivable::approvalWorkflowStatus($request->workflow_code);
 
         if ($expectedStatus === null || $insuranceReceivable->workflow_status !== $expectedStatus) {
             throw ValidationException::withMessages([

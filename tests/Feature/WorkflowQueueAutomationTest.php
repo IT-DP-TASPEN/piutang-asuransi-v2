@@ -38,11 +38,13 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
+use Tests\Concerns\WalksApprovalChain;
 use Tests\TestCase;
 
 class WorkflowQueueAutomationTest extends TestCase
 {
     use RefreshDatabase;
+    use WalksApprovalChain;
 
     protected function tearDown(): void
     {
@@ -308,10 +310,7 @@ class WorkflowQueueAutomationTest extends TestCase
         ]);
         $this->seedDependencies();
         $maker = $this->userWithRole('branch_maker', '001');
-        $branchApprover = $this->userWithRole('branch_approver', '001');
-        $insuranceApprover = $this->userWithRole('insurance_approver', '000');
-        $businessApprover = $this->userWithRole('business_approver', '000');
-        $it = $this->userWithRole('it_user', '000');
+        $it = $this->userWithRole('it_maker', '000');
         $accountingApprover = $this->userWithRole('accounting_approver', '000');
         $receivable = $this->receivableReadyForSubmit($maker, [
             'date_of_death' => '2026-05-01',
@@ -341,10 +340,10 @@ class WorkflowQueueAutomationTest extends TestCase
         ]);
 
         app(AutoSubmitInsuranceReceivableForInitialApprovalAction::class)->handle($receivable, $maker);
-        $receivable = app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable->refresh(), $branchApprover);
-        $receivable = app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $insuranceApprover);
-        $receivable = app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $businessApprover);
+        $receivable = $this->walkClaimChain($receivable);
         $receivable = app(ConfirmCollectabilityChangeCompletedAction::class)->handle($receivable, $it);
+        $receivable = app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $this->chainUser('it_approver', $receivable));
+        $receivable = app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $this->chainUser('accounting_maker', $receivable));
         $receivable = app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable->refresh(), $accountingApprover);
 
         Queue::assertPushed(ExecuteEarlyTerminationJob::class);

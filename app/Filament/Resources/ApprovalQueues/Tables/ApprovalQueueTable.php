@@ -121,6 +121,7 @@ class ApprovalQueueTable
                 static::detailsAction(),
                 static::viewOriginalAction(),
                 static::approveAction(),
+                static::returnToPreviousStepAction(),
                 static::returnAction(),
                 static::rejectAction(),
             ])
@@ -163,7 +164,13 @@ class ApprovalQueueTable
 
     private static function approveAction(): Action
     {
-        return static::mutationAction('approve', 'Approve', 'success', Heroicon::OutlinedCheckCircle);
+        return static::mutationAction('approve', 'Approve', 'success', Heroicon::OutlinedCheckCircle)
+            ->label(fn (ApprovalRequest $record): string => static::adapter($record)->approveLabel($record));
+    }
+
+    private static function returnToPreviousStepAction(): Action
+    {
+        return static::mutationAction('returnToPreviousStep', 'Kembalikan ke step sebelumnya', 'warning', Heroicon::OutlinedArrowUturnUp);
     }
 
     private static function returnAction(): Action
@@ -203,6 +210,7 @@ class ApprovalQueueTable
                     'approve' => $adapter->canApprove($record, $user),
                     'return' => $adapter->canReturn($record, $user),
                     'reject' => $adapter->canReject($record, $user),
+                    'returnToPreviousStep' => $adapter->canReturnToPreviousStep($record, $user),
                     default => false,
                 };
             })

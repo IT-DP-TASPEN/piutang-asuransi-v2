@@ -29,11 +29,17 @@ interface ApprovalQueueWorkflowAdapter
 
     public function canReject(ApprovalRequest $request, User $user): bool;
 
+    public function canReturnToPreviousStep(ApprovalRequest $request, User $user): bool;
+
+    public function approveLabel(ApprovalRequest $request): string;
+
     public function approve(ApprovalRequest $request, User $user, ?string $notes = null): void;
 
     public function return(ApprovalRequest $request, User $user, ?string $notes = null): void;
 
     public function reject(ApprovalRequest $request, User $user, ?string $notes = null): void;
+
+    public function returnToPreviousStep(ApprovalRequest $request, User $user, ?string $notes = null): void;
 
     public function notesRequired(string $action, ApprovalRequest $request): bool;
 

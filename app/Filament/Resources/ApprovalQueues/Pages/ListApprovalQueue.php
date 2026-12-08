@@ -17,6 +17,16 @@ class ListApprovalQueue extends ListRecords
         return 'my_pending';
     }
 
+    // An unknown or blank tab would otherwise fall back to the unscoped base query.
+    protected function modifyQueryWithActiveTab(Builder $query, bool $isResolvingRecord = false): Builder
+    {
+        if (! array_key_exists((string) $this->activeTab, $this->getCachedTabs())) {
+            $this->activeTab = 'my_pending';
+        }
+
+        return parent::modifyQueryWithActiveTab($query, $isResolvingRecord);
+    }
+
     public function getTabs(): array
     {
         $user = auth()->user();

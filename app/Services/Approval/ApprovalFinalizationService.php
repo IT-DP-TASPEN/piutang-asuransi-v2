@@ -30,6 +30,7 @@ class ApprovalFinalizationService
     {
         match ($approvalRequest->workflow_code) {
             ApprovalRequest::WORKFLOW_CLAIM_SUBMISSION_BRANCH => $this->finalizeBranchSubmission($approvalRequest, $actor, $notes),
+            ApprovalRequest::WORKFLOW_IT_RECEIVABLE_FORMATION => $this->finalizeItFormation($approvalRequest, $actor, $notes),
             ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION => $this->finalizeAccountingValidation($approvalRequest, $actor, $notes),
             ApprovalRequest::WORKFLOW_CLAIM_STATUS_UPDATE => $this->finalizeClaimStatusUpdate($approvalRequest, $actor, $notes),
             ApprovalRequest::WORKFLOW_CKPN_ADJUSTMENT => $this->finalizeCkpnAdjustment($approvalRequest, $actor),
@@ -65,9 +66,49 @@ class ApprovalFinalizationService
             approvalRequest: $approvalRequest,
         );
 
+        // Resolved here, not injected: ApprovalService already depends on this service.
+        app(ApprovalService::class)->submit(
+            approvable: $receivable,
+            workflowCode: ApprovalRequest::WORKFLOW_IT_RECEIVABLE_FORMATION,
+            actor: $actor,
+            notes: 'Initial approval chain completed. Awaiting IT verification of collectability 5 and branch OPER repayment account.',
+        );
+
         if ($rpaEnabled) {
             RunKolekRpaJob::dispatch($receivable->id, RunKolekRpaJob::OPERATION_COLLECTABILITY)->afterCommit();
         }
+    }
+
+    private function finalizeItFormation(ApprovalRequest $approvalRequest, User $actor, ?string $notes): void
+    {
+        $receivable = $approvalRequest->approvable;
+
+        if (! $receivable instanceof InsuranceReceivable) {
+            return;
+        }
+
+        $accountingRequest = app(ApprovalService::class)->submit(
+            approvable: $receivable,
+            workflowCode: ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION,
+            actor: $actor,
+            notes: $notes ?: 'IT approved collectability 5 and branch OPER repayment account.',
+        );
+
+        $fromStatus = $receivable->workflow_status;
+        $receivable->forceFill([
+            'workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_ACCOUNTING_VALIDATION,
+            'last_error_message' => null,
+        ])->save();
+
+        $this->stageLogger->log(
+            receivable: $receivable,
+            event: 'it_formation_approved',
+            fromStatus: $fromStatus,
+            toStatus: InsuranceReceivable::WORKFLOW_STATUS_ACCOUNTING_VALIDATION,
+            description: $notes ?: 'IT approved collectability 5 and branch OPER repayment account. Accounting validation requested.',
+            actor: $actor,
+            approvalRequest: $accountingRequest,
+        );
     }
 
     private function finalizeAccountingValidation(ApprovalRequest $approvalRequest, User $actor, ?string $notes): void

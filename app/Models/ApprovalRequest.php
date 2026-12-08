@@ -33,6 +33,8 @@ class ApprovalRequest extends Model
 
     public const WORKFLOW_CLAIM_SUBMISSION_BRANCH = 'claim_submission_branch';
 
+    public const WORKFLOW_IT_RECEIVABLE_FORMATION = 'it_receivable_formation';
+
     public const WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION = 'accounting_receivable_validation';
 
     public const WORKFLOW_MANUAL_EARLY_TERMINATION_VERIFICATION = 'manual_early_termination_verification';

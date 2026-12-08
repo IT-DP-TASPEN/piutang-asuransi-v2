@@ -229,6 +229,19 @@ class InsuranceReceivable extends Model
         return self::originTypeOptions()[$this->origin_type] ?? (string) $this->origin_type;
     }
 
+    /**
+     * The workflow status a receivable holds while the given approval workflow waits on it.
+     */
+    public static function approvalWorkflowStatus(string $workflowCode): ?string
+    {
+        return match ($workflowCode) {
+            ApprovalRequest::WORKFLOW_CLAIM_SUBMISSION_BRANCH => self::WORKFLOW_STATUS_SUBMITTED,
+            ApprovalRequest::WORKFLOW_IT_RECEIVABLE_FORMATION => self::WORKFLOW_STATUS_COLLECTABILITY_CONFIRMATION_PENDING,
+            ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION => self::WORKFLOW_STATUS_ACCOUNTING_VALIDATION,
+            default => null,
+        };
+    }
+
     public function isTerminal(): bool
     {
         return in_array($this->workflow_status, [
@@ -403,6 +416,25 @@ class InsuranceReceivable extends Model
     {
         $query->whereHas('stageLogs', fn (Builder $query) => $query->where('event', self::EVENT_ACCOUNTING_FOLLOW_UP_OPENED))
             ->whereDoesntHave('stageLogs', fn (Builder $query) => $query->where('event', self::EVENT_ACCOUNTING_FOLLOW_UP_CLOSED));
+    }
+
+    /**
+     * Staf IT already verified kolek 5 and OPER; only the IT approver's step is left.
+     */
+    public function scopeAwaitingItApproval(Builder $query): void
+    {
+        $query->where('workflow_status', self::WORKFLOW_STATUS_COLLECTABILITY_CONFIRMATION_PENDING)
+            ->whereHas('approvalRequests', fn (Builder $query) => $query
+                ->where('workflow_code', ApprovalRequest::WORKFLOW_IT_RECEIVABLE_FORMATION)
+                ->where('status', ApprovalRequest::STATUS_SUBMITTED)
+                ->whereHas('steps', fn (Builder $query) => $query
+                    ->where('role_name', 'it_maker')
+                    ->where('status', ApprovalStep::STATUS_APPROVED)));
+    }
+
+    public function awaitsItApproval(): bool
+    {
+        return self::query()->whereKey($this->getKey())->awaitingItApproval()->exists();
     }
 
     public function hasOpenAccountingFollowUp(): bool

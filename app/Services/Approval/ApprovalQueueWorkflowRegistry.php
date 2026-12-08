@@ -20,6 +20,7 @@ class ApprovalQueueWorkflowRegistry
     {
         return [
             ApprovalRequest::WORKFLOW_CLAIM_SUBMISSION_BRANCH => InsuranceReceivableApprovalQueueWorkflowAdapter::class,
+            ApprovalRequest::WORKFLOW_IT_RECEIVABLE_FORMATION => InsuranceReceivableApprovalQueueWorkflowAdapter::class,
             ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION => InsuranceReceivableApprovalQueueWorkflowAdapter::class,
             ApprovalRequest::WORKFLOW_MANUAL_EARLY_TERMINATION_VERIFICATION => ManualEarlyTerminationApprovalQueueWorkflowAdapter::class,
             ApprovalRequest::WORKFLOW_CLAIM_STATUS_UPDATE => ClaimStatusChangeApprovalQueueWorkflowAdapter::class,

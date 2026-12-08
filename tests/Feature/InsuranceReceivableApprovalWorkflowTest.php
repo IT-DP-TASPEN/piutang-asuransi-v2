@@ -24,10 +24,15 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Validation\ValidationException;
+use Tests\Concerns\WalksApprovalChain;
 use Tests\TestCase;
 
 class InsuranceReceivableApprovalWorkflowTest extends TestCase
 {
+    use WalksApprovalChain;
+
+    private const CLAIM_CHAIN = ['branch_approver', 'business_maker', 'business_approver', 'insurance_maker', 'insurance_approver'];
+
     use RefreshDatabase;
 
     protected function setUp(): void
@@ -87,61 +92,52 @@ class InsuranceReceivableApprovalWorkflowTest extends TestCase
             $this->assertSame(InsuranceReceivable::WORKFLOW_STATUS_SUBMITTED, $result->workflow_status);
             $this->assertSame($account, $result->saving_account_for_loan_repayment);
             $this->assertSame(InsuranceReceivable::SYSTEM_STATUS_INQUIRY_COMPLETED, $result->system_status);
-            $this->assertSame([
-                'branch_approver',
-                'insurance_approver',
-                'business_approver',
-            ], $result->approvalRequests()->sole()->steps()->orderBy('step_order')->pluck('role_name')->all());
+            $this->assertSame(self::CLAIM_CHAIN, $result->approvalRequests()->sole()->steps()->orderBy('step_order')->pluck('role_name')->all());
             $this->assertFalse($result->stageLogs()->where('event', 'oper_account_validation_failed')->exists());
         }
     }
 
-    public function test_only_current_initial_approver_can_act_and_it_waits_for_all_three(): void
+    public function test_only_the_current_step_role_can_act_and_the_chain_waits_for_all_five(): void
     {
         Http::fake(['http://core.test/inquiry/detail/loan' => Http::response($this->loanResponse('4'))]);
         $maker = $this->userWithRole('branch_maker', '001');
-        $bm = $this->userWithRole('branch_approver', '001');
-        $insurance = $this->userWithRole('insurance_approver', '000');
-        $business = $this->userWithRole('business_approver', '000');
         $receivable = app(AutoSubmitInsuranceReceivableForInitialApprovalAction::class)
             ->handle($this->receivableFor($maker, ['saving_account_for_loan_repayment' => '0011234567']), $maker);
+        $users = collect(self::CLAIM_CHAIN)->mapWithKeys(fn (string $role): array => [$role => $this->chainUser($role, $receivable)]);
 
-        try {
-            app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $insurance);
-            $this->fail('Manager Asuransi must not act before BM.');
-        } catch (ValidationException) {
+        foreach (self::CLAIM_CHAIN as $index => $role) {
+            foreach ($users->except($role) as $otherRole => $other) {
+                try {
+                    app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable->refresh(), $other);
+                    $this->fail("{$otherRole} must not act on the {$role} step.");
+                } catch (ValidationException) {
+                }
+            }
+
+            $this->assertSame(InsuranceReceivable::WORKFLOW_STATUS_SUBMITTED, $receivable->refresh()->workflow_status);
+            $receivable = app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $users[$role]);
         }
-
-        $receivable = app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable->refresh(), $bm);
-        $this->assertSame(InsuranceReceivable::WORKFLOW_STATUS_SUBMITTED, $receivable->workflow_status);
-        $receivable = app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $insurance);
-        $this->assertSame(InsuranceReceivable::WORKFLOW_STATUS_SUBMITTED, $receivable->workflow_status);
-        $receivable = app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $business);
 
         $this->assertSame(InsuranceReceivable::WORKFLOW_STATUS_COLLECTABILITY_CONFIRMATION_PENDING, $receivable->workflow_status);
         $this->assertSame('001000OPER', $receivable->saving_account_for_loan_repayment);
         $this->assertTrue($receivable->stageLogs()->where('event', 'initial_approval_chain_completed')->exists());
+        $this->assertSame(['it_maker', 'it_approver'], app(ApprovalService::class)
+            ->latestActiveRequest($receivable, ApprovalRequest::WORKFLOW_IT_RECEIVABLE_FORMATION)
+            ->steps()->orderBy('step_order')->pluck('role_name')->all());
     }
 
     public function test_return_at_each_initial_step_restarts_a_fresh_full_chain(): void
     {
         Http::fake(['http://core.test/inquiry/detail/loan' => Http::response($this->loanResponse('4'))]);
         $maker = $this->userWithRole('branch_maker', '001');
-        $approvers = [
-            $this->userWithRole('branch_approver', '001'),
-            $this->userWithRole('insurance_approver', '000'),
-            $this->userWithRole('business_approver', '000'),
-        ];
 
-        foreach ($approvers as $index => $currentApprover) {
-            $receivable = app(AutoSubmitInsuranceReceivableForInitialApprovalAction::class)
-                ->handle($this->receivableFor($maker), $maker);
+        foreach (self::CLAIM_CHAIN as $role) {
+            $receivable = $this->walkClaimChain(
+                app(AutoSubmitInsuranceReceivableForInitialApprovalAction::class)->handle($this->receivableFor($maker), $maker),
+                stopAtRole: $role,
+            );
 
-            for ($step = 0; $step < $index; $step++) {
-                $receivable = app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $approvers[$step]);
-            }
-
-            $returned = app(ReturnInsuranceReceivableApprovalAction::class)->handle($receivable, $currentApprover, 'revise');
+            $returned = app(ReturnInsuranceReceivableApprovalAction::class)->handle($receivable, $this->chainUser($role, $receivable), 'revise');
             $oldRequest = $returned->approvalRequests()->latest('id')->firstOrFail();
             $this->assertSame(InsuranceReceivable::WORKFLOW_STATUS_RETURNED_TO_BRANCH_MAKER, $returned->workflow_status);
 
@@ -153,39 +149,29 @@ class InsuranceReceivableApprovalWorkflowTest extends TestCase
             $newRequest = $resubmitted->approvalRequests()->latest('id')->firstOrFail();
 
             $this->assertNotSame($oldRequest->id, $newRequest->id);
-            $this->assertSame([
-                ApprovalStep::STATUS_PENDING,
-                ApprovalStep::STATUS_PENDING,
-                ApprovalStep::STATUS_PENDING,
-            ], $newRequest->steps()->orderBy('step_order')->pluck('status')->all());
+            $this->assertSame(array_fill(0, 5, ApprovalStep::STATUS_PENDING), $newRequest->steps()->orderBy('step_order')->pluck('status')->all());
         }
     }
 
-    public function test_reject_at_any_initial_step_is_terminal(): void
+    public function test_reject_at_any_initial_approver_step_is_terminal(): void
     {
         Http::fake(['http://core.test/inquiry/detail/loan' => Http::response($this->loanResponse('4'))]);
         $maker = $this->userWithRole('branch_maker', '001');
-        $approvers = [
-            $this->userWithRole('branch_approver', '001'),
-            $this->userWithRole('insurance_approver', '000'),
-            $this->userWithRole('business_approver', '000'),
-        ];
 
-        foreach ($approvers as $index => $currentApprover) {
-            $receivable = app(AutoSubmitInsuranceReceivableForInitialApprovalAction::class)
-                ->handle($this->receivableFor($maker), $maker);
-            for ($step = 0; $step < $index; $step++) {
-                $receivable = app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $approvers[$step]);
-            }
+        foreach (['branch_approver', 'business_approver', 'insurance_approver'] as $role) {
+            $receivable = $this->walkClaimChain(
+                app(AutoSubmitInsuranceReceivableForInitialApprovalAction::class)->handle($this->receivableFor($maker), $maker),
+                stopAtRole: $role,
+            );
 
-            $rejected = app(RejectInsuranceReceivableApprovalAction::class)->handle($receivable, $currentApprover, 'terminal');
+            $rejected = app(RejectInsuranceReceivableApprovalAction::class)->handle($receivable, $this->chainUser($role, $receivable), 'terminal');
             $this->assertSame(InsuranceReceivable::WORKFLOW_STATUS_REJECTED, $rejected->workflow_status);
         }
     }
 
     public function test_it_uses_fresh_collectability_and_stays_at_it_when_not_five(): void
     {
-        $it = $this->userWithRole('it_user', '000');
+        $it = $this->userWithRole('it_maker', '000');
         $receivable = $this->itReceivable(['collectability' => '5']);
         Http::fake(['http://core.test/inquiry/detail/loan' => Http::response($this->loanResponse('4'))]);
 
@@ -205,7 +191,7 @@ class InsuranceReceivableApprovalWorkflowTest extends TestCase
 
     public function test_it_blocks_wrong_branch_oper_and_stays_at_it(): void
     {
-        $it = $this->userWithRole('it_user', '000');
+        $it = $this->userWithRole('it_maker', '000');
         $receivable = $this->itReceivable();
         Http::fake(['http://core.test/inquiry/detail/loan' => Http::response($this->loanResponse('5', '002000OPER'))]);
 
@@ -232,7 +218,7 @@ class InsuranceReceivableApprovalWorkflowTest extends TestCase
 
     public function test_it_reports_both_unmet_core_changes_and_can_retry(): void
     {
-        $it = $this->userWithRole('it_user', '000');
+        $it = $this->userWithRole('it_maker', '000');
         $receivable = $this->itReceivable(['saving_account_for_loan_repayment' => '0011234567']);
         Http::fake(['http://core.test/inquiry/detail/loan' => Http::sequence()
             ->push($this->loanResponse('4', '0011234567'))
@@ -255,13 +241,16 @@ class InsuranceReceivableApprovalWorkflowTest extends TestCase
         $this->assertTrue($log->metadata['oper_account_failed']);
 
         $result = app(ConfirmCollectabilityChangeCompletedAction::class)->handle($receivable, $it);
-        $this->assertSame(InsuranceReceivable::WORKFLOW_STATUS_ACCOUNTING_VALIDATION, $result->workflow_status);
+        $this->assertSame(InsuranceReceivable::WORKFLOW_STATUS_COLLECTABILITY_CONFIRMATION_PENDING, $result->workflow_status);
+        $this->assertSame('it_approver', app(ApprovalService::class)->currentPendingStep(
+            app(ApprovalService::class)->latestActiveRequest($result, ApprovalRequest::WORKFLOW_IT_RECEIVABLE_FORMATION),
+        )->role_name);
         $this->assertNull($result->last_error_message);
     }
 
     public function test_it_blocks_agf_account_even_when_collectability_is_five(): void
     {
-        $it = $this->userWithRole('it_user', '000');
+        $it = $this->userWithRole('it_maker', '000');
         $receivable = $this->itReceivable();
         Http::fake(['http://core.test/inquiry/detail/loan' => Http::response($this->loanResponse('5', '0011234567'))]);
 
@@ -277,24 +266,33 @@ class InsuranceReceivableApprovalWorkflowTest extends TestCase
             ->where('workflow_code', ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION)->exists());
     }
 
-    public function test_it_valid_fresh_data_goes_directly_to_accounting_approver(): void
+    public function test_it_staff_verification_waits_for_the_it_manager_before_accounting_starts(): void
     {
-        $it = $this->userWithRole('it_user', '000');
+        $it = $this->userWithRole('it_maker', '000');
         $receivable = $this->itReceivable(['collectability' => '1']);
         Http::fake(['http://core.test/inquiry/detail/loan' => Http::response($this->loanResponse('5', '001000oper'))]);
 
         $result = app(ConfirmCollectabilityChangeCompletedAction::class)->handle($receivable, $it);
+
+        $this->assertSame(InsuranceReceivable::WORKFLOW_STATUS_COLLECTABILITY_CONFIRMATION_PENDING, $result->workflow_status);
+        $this->assertSame('5', $result->collectability);
+        $this->assertSame('001000oper', $result->saving_account_for_loan_repayment);
+        $this->assertFalse($result->approvalRequests()->where('workflow_code', ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION)->exists());
+
+        $this->assertValidationFails(fn () => app(ApproveInsuranceReceivableApprovalAction::class)->handle($result, $it));
+        $this->assertValidationFails(fn () => app(ApproveInsuranceReceivableApprovalAction::class)->handle($result, $this->userWithRole('accounting_approver', '000')));
+
+        $itApprover = $this->userWithRole('it_approver', '000');
+        $result = app(ApproveInsuranceReceivableApprovalAction::class)->handle($result, $itApprover);
         $request = $result->approvalRequests()
             ->where('workflow_code', ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION)->sole();
 
         $this->assertSame(InsuranceReceivable::WORKFLOW_STATUS_ACCOUNTING_VALIDATION, $result->workflow_status);
-        $this->assertSame('5', $result->collectability);
-        $this->assertSame('001000oper', $result->saving_account_for_loan_repayment);
-        $this->assertSame(['accounting_approver'], $request->steps()->pluck('role_name')->all());
-        $this->assertSame($it->id, $request->submitted_by);
-        $this->assertDatabaseMissing('permissions', [
-            'name' => 'SubmitAccountingValidation:InsuranceReceivable',
-        ]);
+        $this->assertSame(['accounting_maker', 'accounting_approver'], $request->steps()->orderBy('step_order')->pluck('role_name')->all());
+        $this->assertSame($itApprover->id, $request->submitted_by);
+        $this->assertSame(ApprovalRequest::STATUS_APPROVED, $result->approvalRequests()
+            ->where('workflow_code', ApprovalRequest::WORKFLOW_IT_RECEIVABLE_FORMATION)->sole()->status);
+        $this->assertTrue($result->stageLogs()->where('event', 'it_formation_approved')->exists());
     }
 
     public function test_accounting_return_goes_to_branch_maker_and_reject_is_terminal(): void
@@ -323,11 +321,7 @@ class InsuranceReceivableApprovalWorkflowTest extends TestCase
         $returned->forceFill(['system_status' => InsuranceReceivable::SYSTEM_STATUS_INQUIRY_COMPLETED])->saveQuietly();
         $resubmitted = app(AutoSubmitInsuranceReceivableForInitialApprovalAction::class)
             ->handle($returned, $returned->creator);
-        $this->assertSame([
-            'branch_approver',
-            'insurance_approver',
-            'business_approver',
-        ], $resubmitted->approvalRequests()->latest('id')->firstOrFail()->steps()->orderBy('step_order')->pluck('role_name')->all());
+        $this->assertSame(self::CLAIM_CHAIN, $resubmitted->approvalRequests()->latest('id')->firstOrFail()->steps()->orderBy('step_order')->pluck('role_name')->all());
 
         $rejected = app(RejectInsuranceReceivableApprovalAction::class)
             ->handle($this->accountingReceivable(), $approver, 'reject');
@@ -446,9 +440,7 @@ class InsuranceReceivableApprovalWorkflowTest extends TestCase
         $maker = $this->userWithRole('branch_maker', '001');
         $receivable = app(AutoSubmitInsuranceReceivableForInitialApprovalAction::class)
             ->handle($this->receivableFor($maker), $maker);
-        foreach (['branch_approver' => '001', 'insurance_approver' => '000', 'business_approver' => '000'] as $role => $branch) {
-            $receivable = app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $this->userWithRole($role, $branch));
-        }
+        $receivable = $this->walkClaimChain($receivable);
 
         $this->assertSame(InsuranceReceivable::WORKFLOW_STATUS_COLLECTABILITY_CONFIRMATION_PENDING, $receivable->workflow_status);
         Queue::assertPushed(RunKolekRpaJob::class, fn (RunKolekRpaJob $job): bool => $job->operation === RunKolekRpaJob::OPERATION_COLLECTABILITY);
@@ -644,9 +636,7 @@ class InsuranceReceivableApprovalWorkflowTest extends TestCase
         $maker = $this->userWithRole('branch_maker', '001');
         $receivable = app(AutoSubmitInsuranceReceivableForInitialApprovalAction::class)
             ->handle($this->receivableFor($maker), $maker);
-        foreach (['branch_approver' => '001', 'insurance_approver' => '000', 'business_approver' => '000'] as $role => $branch) {
-            $receivable = app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $this->userWithRole($role, $branch));
-        }
+        $receivable = $this->walkClaimChain($receivable);
 
         $this->assertSame(InsuranceReceivable::WORKFLOW_STATUS_COLLECTABILITY_CONFIRMATION_PENDING, $receivable->workflow_status);
         Queue::assertNotPushed(RunKolekRpaJob::class, fn (RunKolekRpaJob $job): bool => $job->operation === RunKolekRpaJob::OPERATION_COLLECTABILITY);
@@ -717,13 +707,21 @@ class InsuranceReceivableApprovalWorkflowTest extends TestCase
 
     private function itReceivable(array $attributes = []): InsuranceReceivable
     {
+        $receivable = $this->receivableAt(InsuranceReceivable::WORKFLOW_STATUS_COLLECTABILITY_CONFIRMATION_PENDING, $attributes);
+        $this->submitItFormation($receivable);
+
+        return $receivable;
+    }
+
+    private function receivableAt(string $workflowStatus, array $attributes = []): InsuranceReceivable
+    {
         $branch = BranchOffice::query()->where('branch_code', '001')->firstOrFail();
 
         return InsuranceReceivable::factory()->create([
             'branch_office_id' => $branch->id,
             'branch_code' => '001',
             'saving_account_for_loan_repayment' => '001000OPER',
-            'workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_COLLECTABILITY_CONFIRMATION_PENDING,
+            'workflow_status' => $workflowStatus,
             'system_status' => InsuranceReceivable::SYSTEM_STATUS_INQUIRY_COMPLETED,
             ...$attributes,
         ]);
@@ -732,18 +730,22 @@ class InsuranceReceivableApprovalWorkflowTest extends TestCase
     private function accountingReceivable(): InsuranceReceivable
     {
         $maker = $this->userWithRole('branch_maker', '001');
-        $receivable = $this->itReceivable([
-            'workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_ACCOUNTING_VALIDATION,
+        $receivable = $this->receivableAt(InsuranceReceivable::WORKFLOW_STATUS_ACCOUNTING_VALIDATION, [
             'collectability' => '5',
             'created_by' => $maker->id,
         ]);
-        app(ApprovalService::class)->submit(
-            $receivable,
-            ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION,
-            $this->userWithRole('it_user', '000'),
-        );
+        $this->submitAccountingValidation($receivable, $this->userWithRole('it_maker', '000'));
 
         return $receivable->refresh();
+    }
+
+    private function assertValidationFails(callable $callback): void
+    {
+        try {
+            $callback();
+            $this->fail('Expected a validation error.');
+        } catch (ValidationException) {
+        }
     }
 
     private function userWithRole(string $role, string $branchCode): User

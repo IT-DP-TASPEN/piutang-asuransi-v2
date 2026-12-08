@@ -99,9 +99,11 @@ class DatabaseSeeder extends Seeder
             });
 
         collect([
-            'it_user',
+            'it_maker',
+            'it_approver',
             'accounting_maker',
             'accounting_approver',
+            'insurance_maker',
             'insurance_approver',
             'business_maker',
             'business_approver',

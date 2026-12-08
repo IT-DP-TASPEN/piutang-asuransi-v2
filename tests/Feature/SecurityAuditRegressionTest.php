@@ -61,6 +61,7 @@ use ReflectionMethod;
 use RuntimeException;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
+use Tests\Concerns\WalksApprovalChain;
 use Tests\TestCase;
 
 /**
@@ -69,6 +70,7 @@ use Tests\TestCase;
 class SecurityAuditRegressionTest extends TestCase
 {
     use RefreshDatabase;
+    use WalksApprovalChain;
 
     /** @var list<string> */
     private array $coreReferences = [];
@@ -302,7 +304,7 @@ class SecurityAuditRegressionTest extends TestCase
 
         $maker = $this->userWithRole('branch_maker', '001');
         $approver = $this->userWithRole('branch_approver', '001');
-        $approver->assignRole('insurance_approver');
+        $approver->assignRole('business_maker');
         $request = app(ApprovalService::class)->approveCurrentStep($this->submittedClaim($maker), $approver);
         $this->assertFalse(app(ApprovalService::class)->canActOnCurrentStep($request, $approver));
 
@@ -312,13 +314,13 @@ class SecurityAuditRegressionTest extends TestCase
 
     public function test_accounting_validation_cannot_be_rejected_while_repayment_outcome_is_unsettled(): void
     {
-        $it = $this->userWithRole('it_user', '000');
+        $it = $this->userWithRole('it_maker', '000');
         $approver = $this->userWithRole('accounting_approver', '000');
         $receivable = InsuranceReceivable::factory()->create([
             'workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_ACCOUNTING_VALIDATION,
             'date_of_death' => '2026-01-15',
         ]);
-        app(ApprovalService::class)->submit($receivable, ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION, $it);
+        $this->submitAccountingValidation($receivable, $it);
         InsuranceReceivableInstallmentRepayment::query()->create([
             'insurance_receivable_id' => $receivable->id,
             'account_number' => $receivable->loan_account_number,
@@ -390,7 +392,7 @@ class SecurityAuditRegressionTest extends TestCase
 
     public function test_non_super_admin_cannot_grant_or_take_over_super_admin(): void
     {
-        $manager = $this->userWithRole('it_user', '000');
+        $manager = $this->userWithRole('it_maker', '000');
         $manager->givePermissionTo(['ViewAny:User', 'View:User', 'Update:User', 'Create:User']);
         $admin = $this->userWithRole('super_admin', '000');
         $plain = $this->userWithRole('auditor', '000');

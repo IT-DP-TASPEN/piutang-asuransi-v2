@@ -30,6 +30,16 @@ class ApprovalStep extends Model
     public const STATUS_SKIPPED = 'skipped';
 
     /**
+     * Staff steps of the Manual Book chains: they verify ("Verifikasi") before their manager approves.
+     */
+    public const VERIFIER_ROLES = ['business_maker', 'insurance_maker', 'it_maker', 'accounting_maker'];
+
+    public function isVerification(): bool
+    {
+        return in_array($this->role_name, self::VERIFIER_ROLES, true);
+    }
+
+    /**
      * The step a request is currently waiting on: pending, with no earlier pending step.
      *
      * @param  Builder<ApprovalStep>  $query

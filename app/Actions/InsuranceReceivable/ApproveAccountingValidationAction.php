@@ -36,6 +36,13 @@ class ApproveAccountingValidationAction
         $this->assertCanActOnApproval($request, $user);
 
         return self::whileLocked($insuranceReceivable, function () use ($insuranceReceivable, $request, $user, $notes): InsuranceReceivable {
+            // Staf Keuangan verifies only; the money side effects run on the Accounting approver's step.
+            if ($this->approvalService->currentPendingStep($request->refresh())->isVerification()) {
+                $this->approvalService->approveCurrentStep($request, $user, $notes);
+
+                return $insuranceReceivable->refresh();
+            }
+
             $businessDate = now('Asia/Jakarta')->toDateString();
 
             $this->finishAfterRepayment(
