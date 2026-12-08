@@ -1,5 +1,5 @@
 // Usage (inside the sandbox): node shoot.mjs <spec.mjs> <out-dir> <ids.json> [only-file-prefix]
-// Logs in per role, opens each URL, runs simple steps, saves PNGs. Never submits a form unless a step does.
+// Logs in per user, opens each URL, runs simple steps, saves PNGs. Never submits a form unless a step does.
 import { chromium } from 'playwright-core';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -54,6 +54,8 @@ for (const s of shots) {
     for (const step of s.steps ?? []) {
       if (step.click) await btn(p, step.click).click();
       if (step.clickText) await p.getByText(step.clickText, { exact: true }).first().click();
+      // row: [text in the table row, button/link name] — acts on one row when several rows have the same button.
+      if (step.row) await p.locator('tr', { hasText: step.row[0] }).first().getByRole('button', { name: step.row[1], exact: true }).first().click();
       if (step.fill) await p.getByLabel(step.fill[0]).first().fill(step.fill[1]);
       if (step.scroll) await p.getByText(step.scroll, { exact: true }).first().scrollIntoViewIfNeeded();
       await p.waitForLoadState('networkidle');

@@ -6,13 +6,13 @@
 # The real .env / MySQL / DWH / core banking are never reachable.
 #
 # Usage: docs/user-guide/_tools/shoot.sh [file-prefix]      e.g. shoot.sh 03-  (only shots starting with 03-)
-# Needs: bwrap, php, node, a Playwright Chromium (CHROME=/path/to/chrome to override).
+# Needs: bwrap, php, node, a Playwright Chromium or chromium-headless-shell (CHROME=/path/to/chrome to override).
 set -euo pipefail
 
 T="$(cd "$(dirname "$0")/../../.." && pwd)"
 TOOLS="$T/docs/user-guide/_tools"
 WORK="${WORK:-${TMPDIR:-/tmp}/azuranzee-guide}"
-CHROME="${CHROME:-$(ls -d "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux64/chrome 2>/dev/null | sort -V | tail -1)}"
+CHROME="${CHROME:-$(ls -d "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux64/chrome "$HOME"/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell 2>/dev/null | sort -V | tail -1 || true)}"
 [ -x "$CHROME" ] || { echo "Chromium not found; set CHROME=/path/to/chrome"; exit 1; }
 
 mkdir -p "$T/docs/user-guide/img" "$WORK"/storage/{app/private,app/public,framework/cache,framework/sessions,framework/views,logs} "$WORK/bootcache"
