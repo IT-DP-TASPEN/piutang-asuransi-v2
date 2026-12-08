@@ -32,6 +32,8 @@ class SubmitCkpnAdjustmentAction
             ]);
         }
 
+        $adjustment->ckpnWorkpaper()->firstOrFail()->assertOpenForAdjustment();
+
         return DB::transaction(function () use ($adjustment, $user, $notes): CkpnAdjustment {
             $this->approvalService->submit(
                 approvable: $adjustment,

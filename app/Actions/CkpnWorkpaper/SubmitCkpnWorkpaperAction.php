@@ -122,6 +122,14 @@ class SubmitCkpnWorkpaperAction
             ]);
         }
 
+        $withPendingAdjustments = $workpapers->filter(fn (CkpnWorkpaper $workpaper): bool => $workpaper->hasPendingAdjustments());
+
+        if ($withPendingAdjustments->isNotEmpty()) {
+            throw ValidationException::withMessages([
+                'adjustments' => 'Finish or cancel the pending CKPN adjustments of '.$withPendingAdjustments->count().' selected workpaper(s) first.',
+            ]);
+        }
+
         $withActiveApproval = $workpapers->filter(fn (CkpnWorkpaper $workpaper): bool => $this->hasActiveWorkpaperApproval($workpaper));
 
         if ($withActiveApproval->isNotEmpty()) {

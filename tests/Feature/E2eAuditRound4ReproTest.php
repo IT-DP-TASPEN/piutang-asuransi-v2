@@ -88,15 +88,27 @@ class E2eAuditRound4ReproTest extends TestCase
     }
 
     /** Finding: a workpaper is approved while one of its adjustments is still pending; approving the adjustment later changes the approved totals. */
-    public function test_workpaper_cannot_be_approved_while_an_adjustment_is_pending(): void
+    public function test_workpaper_cannot_be_submitted_while_an_adjustment_is_pending(): void
+    {
+        // Adjusting after submit is refused outright, so a pending adjustment can only come from the draft stage.
+        $workpaper = $this->workpaperWithItem();
+        $this->requestAdjustment($workpaper, '1000.00');
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('pending CKPN adjustments');
+
+        app(SubmitCkpnWorkpaperAction::class)->handle($workpaper->refresh(), $this->user('accounting_maker', '000'));
+    }
+
+    public function test_adjustment_cannot_be_requested_on_a_submitted_workpaper(): void
     {
         $workpaper = $this->workpaperWithItem();
         app(SubmitCkpnWorkpaperAction::class)->handle($workpaper, $this->user('accounting_maker', '000'));
-        $this->requestAdjustment($workpaper->refresh(), '1000.00');
 
         $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('before the workpaper is submitted');
 
-        app(ApproveCkpnWorkpaperAction::class)->handle($workpaper->refresh(), $this->user('accounting_approver', '000'));
+        $this->requestAdjustment($workpaper->refresh(), '1000.00');
     }
 
     /** Finding: requested CKPN above the remaining receivable is accepted (144% in UI); far above it crashes with a DB 500. */

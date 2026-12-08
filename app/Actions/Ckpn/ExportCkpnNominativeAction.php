@@ -33,7 +33,6 @@ class ExportCkpnNominativeAction
     ];
 
     private const IGNORED_STATUSES = [
-        CkpnWorkpaper::STATUS_REJECTED,
         CkpnWorkpaper::STATUS_CANCELLED,
     ];
 

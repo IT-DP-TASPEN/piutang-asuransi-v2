@@ -56,7 +56,7 @@ class CkpnNominativeExportTest extends TestCase
         ]);
         $other = $this->workpaper(CkpnWorkpaper::STATUS_APPROVED, '002');
         $this->item($other, ['branch_code' => '002', 'customer_name' => 'Branch Two Customer', 'loan_account_number' => 'LOAN-002']);
-        $this->workpaper(CkpnWorkpaper::STATUS_REJECTED, '003');
+        $this->workpaper(CkpnWorkpaper::STATUS_CANCELLED, '003');
         $previous = $this->workpaper(CkpnWorkpaper::STATUS_APPROVED, '001', '2026-05-31');
         $previous->forceFill(['total_effective_ckpn_amount' => '100.00'])->save();
         $nextPeriod = $this->workpaper(CkpnWorkpaper::STATUS_APPROVED, '001', '2026-07-31');
@@ -104,6 +104,17 @@ class CkpnNominativeExportTest extends TestCase
         $this->assertCount(2, $items);
         // The empty branch still journals the reversal of last period's CKPN.
         $this->assertEquals(['002', 0, 0.0, 40.0, 0.0, -40.0], [$summary[2][0], $summary[2][2], $summary[2][3], $summary[2][4], $summary[2][5], $summary[2][6]]);
+    }
+
+    public function test_nominative_waits_for_a_rejected_branch_to_be_resubmitted(): void
+    {
+        // A rejected workpaper goes back to the maker for correction; dropping it would leave the branch out of the journal.
+        $this->seedDependencies();
+        $user = $this->userWithRole('accounting_maker', '000');
+        $this->item($this->workpaper(CkpnWorkpaper::STATUS_APPROVED, '001'));
+        $this->item($this->workpaper(CkpnWorkpaper::STATUS_REJECTED, '002'), ['branch_code' => '002']);
+
+        $this->assertExportBlocked($user, 'All CKPN workpapers for this date must be approved first. Not yet approved: 002.');
     }
 
     public function test_nominative_requires_every_workpaper_approved_and_no_pending_adjustment(): void

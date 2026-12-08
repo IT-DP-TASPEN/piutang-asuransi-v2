@@ -5,6 +5,7 @@ namespace App\Filament\Resources\CkpnWorkpapers\RelationManagers;
 use App\Actions\CkpnAdjustment\PrepareCkpnAdjustmentDataAction;
 use App\Actions\CkpnAdjustment\SubmitCkpnAdjustmentAction;
 use App\Models\CkpnAdjustment;
+use App\Models\CkpnWorkpaper;
 use App\Models\CkpnWorkpaperItem;
 use App\Models\InsuranceReceivable;
 use App\Models\User;
@@ -99,7 +100,8 @@ class ItemsRelationManager extends RelationManager
             ->recordActions([
                 Action::make('createAdjustment')
                     ->label('Request CKPN Adjustment')
-                    ->visible(fn (): bool => auth()->user()?->can('Create:CkpnAdjustment') ?? false)
+                    ->visible(fn (): bool => (auth()->user()?->can('Create:CkpnAdjustment') ?? false)
+                        && in_array($this->getOwnerRecord()->status, CkpnWorkpaper::submittableStatuses(), true))
                     ->form([
                         TextInput::make('adjustment_type')
                             ->default(CkpnAdjustment::TYPE_OVERRIDE_FINAL_CKPN_AMOUNT)

@@ -39,6 +39,8 @@ class PrepareCkpnAdjustmentDataAction
             ]);
         }
 
+        $item->ckpnWorkpaper()->firstOrFail()->assertOpenForAdjustment();
+
         if (blank($data['requested_adjusted_ckpn_amount'] ?? null)) {
             throw ValidationException::withMessages([
                 'requested_adjusted_ckpn_amount' => 'Requested adjusted CKPN amount is required.',

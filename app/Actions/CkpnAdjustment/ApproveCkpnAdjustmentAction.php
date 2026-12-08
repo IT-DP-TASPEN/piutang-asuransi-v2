@@ -4,6 +4,7 @@ namespace App\Actions\CkpnAdjustment;
 
 use App\Models\ApprovalRequest;
 use App\Models\CkpnAdjustment;
+use App\Models\CkpnWorkpaper;
 use App\Models\User;
 use App\Services\Approval\ApprovalService;
 use Illuminate\Support\Facades\DB;
@@ -37,6 +38,8 @@ class ApproveCkpnAdjustmentAction
                     'approval' => 'This approval request is no longer pending.',
                 ]);
             }
+
+            CkpnWorkpaper::query()->whereKey($adjustment->ckpn_workpaper_id)->lockForUpdate()->firstOrFail()->assertOpenForAdjustment();
 
             $approvalRequest = $this->activeApprovalRequestFor($adjustment);
             $this->approvalService->approveCurrentStep($approvalRequest, $user, $notes);

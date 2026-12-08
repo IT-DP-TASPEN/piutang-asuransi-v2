@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Support\Carbon;
+use Illuminate\Validation\ValidationException;
 
 #[Fillable([
     'period',
@@ -180,6 +181,27 @@ class CkpnWorkpaper extends Model
     public function adjustments(): HasMany
     {
         return $this->hasMany(CkpnAdjustment::class);
+    }
+
+    /**
+     * Adjustments are part of the maker's draft: once the workpaper is submitted its numbers are under review or final.
+     */
+    public function assertOpenForAdjustment(): void
+    {
+        if (! in_array($this->status, self::submittableStatuses(), true)) {
+            throw ValidationException::withMessages([
+                'ckpn_workpaper' => "CKPN adjustments are only allowed before the workpaper is submitted; this workpaper is {$this->status}.",
+            ]);
+        }
+    }
+
+    public function hasPendingAdjustments(): bool
+    {
+        return $this->adjustments()->whereIn('status', [
+            CkpnAdjustment::STATUS_DRAFT,
+            CkpnAdjustment::STATUS_SUBMITTED,
+            CkpnAdjustment::STATUS_RETURNED,
+        ])->exists();
     }
 
     /**
