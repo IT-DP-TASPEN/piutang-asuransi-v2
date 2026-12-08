@@ -24,11 +24,7 @@ class PrepareClaimStatusChangeRequestDataAction
             ]);
         }
 
-        if ($receivable->isTerminal()) {
-            throw ValidationException::withMessages([
-                'insurance_receivable_id' => 'Terminal receivables cannot update claim status.',
-            ]);
-        }
+        $receivable->assertClaimStatusChangeable($data['to_claim_status_id'] ?? null);
 
         if ($receivable->claimStatusChangeRequests()
             ->whereIn('status', [

@@ -165,6 +165,57 @@ class E2eAuditRound4ReproTest extends TestCase
         $this->assertTrue($this->user('accounting_maker', '000')->can('viewAny', GlToGlTransaction::class));
     }
 
+    /** Codex M-review #1: a returned receivable edited onto a used loan number must not block the real one's approval re-inquiry. */
+    public function test_duplicate_returned_receivable_does_not_block_the_original_reinquiry(): void
+    {
+        $this->fakeLoanInquiry([]);
+        $original = $this->existing(InsuranceReceivable::WORKFLOW_STATUS_SUBMITTED);
+        $this->existing(InsuranceReceivable::WORKFLOW_STATUS_RETURNED_TO_BRANCH_MAKER);
+
+        $receivable = app(PerformLoanInquiryAction::class)->handle($original, $this->user('branch_approver', '002'));
+
+        $this->assertSame('25477768.00', (string) $receivable->loan_outstanding);
+    }
+
+    /** Codex M-review #4: a returned receivable whose loan number was changed to a closed loan still needs the closed check. */
+    public function test_returned_receivable_moved_to_a_closed_loan_is_rejected(): void
+    {
+        $this->fakeLoanInquiry(['status' => 'Closed', 'loanOutStanding' => '0.00']);
+        $returned = $this->existing(InsuranceReceivable::WORKFLOW_STATUS_RETURNED_TO_BRANCH_MAKER);
+
+        $this->expectException(ValidationException::class);
+
+        app(PerformLoanInquiryAction::class)->handle($returned, $this->user('branch_maker', '002'));
+    }
+
+    /** Codex M-review #2: a draft adjustment edited above the remaining receivable must not pass submit. */
+    public function test_edited_adjustment_above_the_remaining_receivable_cannot_be_submitted(): void
+    {
+        $workpaper = $this->workpaperWithItem();
+        $maker = $this->user('accounting_maker', '000');
+        $adjustment = $workpaper->items()->sole()->adjustments()->create(app(PrepareCkpnAdjustmentDataAction::class)->handle([
+            'ckpn_workpaper_item_id' => $workpaper->items()->sole()->id,
+            'requested_adjusted_ckpn_amount' => '1000.00',
+            'reason' => 'Uji',
+        ], $maker));
+        $adjustment->forceFill(['requested_adjusted_ckpn_amount' => '15000.00', 'requested_adjusted_ckpn_rate' => '150.0000'])->save();
+
+        $this->expectException(ValidationException::class);
+
+        app(SubmitCkpnAdjustmentAction::class)->handle($adjustment->refresh(), $maker);
+    }
+
+    private function existing(string $workflowStatus): InsuranceReceivable
+    {
+        return InsuranceReceivable::factory()->create([
+            'branch_office_id' => BranchOffice::query()->where('branch_code', '002')->value('id'),
+            'branch_code' => '002',
+            'loan_account_number' => '3010020000000025',
+            'date_of_death' => '2026-11-20',
+            'workflow_status' => $workflowStatus,
+        ]);
+    }
+
     private function fakeLoanInquiry(array $overrides): void
     {
         Http::fake(['http://core.test/inquiry/detail/loan' => Http::response([

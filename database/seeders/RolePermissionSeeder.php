@@ -259,7 +259,11 @@ class RolePermissionSeeder extends Seeder
             'ReturnApproval:InsuranceReceivable',
         ]);
 
+        $roles->get('accounting_maker')->givePermissionTo(['ViewAny:GlToGlTransaction', 'View:GlToGlTransaction']);
+
         $roles->get('accounting_approver')->givePermissionTo([
+            'ViewAny:GlToGlTransaction',
+            'View:GlToGlTransaction',
             'Approve:CkpnWorkpaper',
             'Reject:CkpnWorkpaper',
             'Return:CkpnWorkpaper',

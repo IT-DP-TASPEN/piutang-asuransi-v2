@@ -15,6 +15,7 @@ use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Validation\ValidationException;
 
 #[Fillable([
     'origin_type',
@@ -236,6 +237,28 @@ class InsuranceReceivable extends Model
         ], true);
     }
 
+    /** Claim status only means something once the receivable is formed, and a request must actually change it. */
+    public function assertClaimStatusChangeable(mixed $toClaimStatusId): void
+    {
+        if ($this->isTerminal() || ! in_array($this->workflow_status, [
+            self::WORKFLOW_STATUS_RECEIVABLE_FORMED,
+            self::WORKFLOW_STATUS_MANUAL_EARLY_TERMINATION_PENDING,
+            self::WORKFLOW_STATUS_MANUAL_EARLY_TERMINATION_SUBMITTED,
+            self::WORKFLOW_STATUS_EARLY_TERMINATION_EXECUTED,
+            self::WORKFLOW_STATUS_EARLY_TERMINATION_RESOLVED,
+        ], true)) {
+            throw ValidationException::withMessages([
+                'insurance_receivable_id' => 'Claim status can only be updated after the receivable is formed.',
+            ]);
+        }
+
+        if ((int) $toClaimStatusId === (int) $this->claim_status_id) {
+            throw ValidationException::withMessages([
+                'to_claim_status_id' => 'Target claim status is the same as the current claim status.',
+            ]);
+        }
+    }
+
     public function isEditable(): bool
     {
         return $this->isWorkflowOrigin()
@@ -380,6 +403,16 @@ class InsuranceReceivable extends Model
     public function hasOpenAccountingFollowUp(): bool
     {
         return self::query()->whereKey($this->getKey())->accountingFollowUpOpen()->exists();
+    }
+
+    /** Another receivable of the loan that is not rejected or cancelled: one loan, one live receivable. */
+    public static function loanHasActiveReceivable(string $loanAccountNumber, ?int $exceptId = null): bool
+    {
+        return self::query()
+            ->where('loan_account_number', trim($loanAccountNumber))
+            ->when($exceptId !== null, fn (Builder $query) => $query->whereKeyNot($exceptId))
+            ->whereNotIn('workflow_status', [self::WORKFLOW_STATUS_REJECTED, self::WORKFLOW_STATUS_CANCELLED])
+            ->exists();
     }
 
     public static function loanHasOpenAccountingFollowUp(string $loanAccountNumber, ?int $exceptId = null): bool

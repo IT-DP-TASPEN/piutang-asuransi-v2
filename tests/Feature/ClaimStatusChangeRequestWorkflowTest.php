@@ -36,7 +36,7 @@ class ClaimStatusChangeRequestWorkflowTest extends TestCase
     {
         $this->seedDependencies();
         $maker = $this->userWithRole('business_maker', '000');
-        $receivable = InsuranceReceivable::factory()->create();
+        $receivable = InsuranceReceivable::factory()->create(['workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED]);
         $originalStatusId = $receivable->claim_status_id;
         $targetStatus = ClaimStatus::query()->where('code', 'approved')->firstOrFail();
         $request = $this->createDraftRequest($receivable, $targetStatus, $maker);
@@ -62,7 +62,7 @@ class ClaimStatusChangeRequestWorkflowTest extends TestCase
         $this->seedDependencies();
         $maker = $this->userWithRole('business_maker', '000');
         $approver = $this->userWithRole('business_approver', '000');
-        $receivable = InsuranceReceivable::factory()->create();
+        $receivable = InsuranceReceivable::factory()->create(['workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED]);
         $targetStatus = ClaimStatus::query()->where('code', ClaimStatus::REJECTED_CODE)->firstOrFail();
         $request = $this->createDraftRequest($receivable, $targetStatus, $maker);
 
@@ -81,7 +81,7 @@ class ClaimStatusChangeRequestWorkflowTest extends TestCase
         $this->seedDependencies();
         $maker = $this->userWithRole('business_maker', '000');
         $approver = $this->userWithRole('business_approver', '000');
-        $receivable = InsuranceReceivable::factory()->create();
+        $receivable = InsuranceReceivable::factory()->create(['workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED]);
         $originalStatusId = $receivable->claim_status_id;
         $targetStatus = ClaimStatus::query()->where('code', ClaimStatus::REJECTED_CODE)->firstOrFail();
         $request = $this->createDraftRequest($receivable, $targetStatus, $maker);
@@ -98,7 +98,7 @@ class ClaimStatusChangeRequestWorkflowTest extends TestCase
     {
         $this->seedDependencies();
         $maker = $this->userWithRole('business_maker', '000');
-        $receivable = InsuranceReceivable::factory()->create();
+        $receivable = InsuranceReceivable::factory()->create(['workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED]);
         $targetStatus = ClaimStatus::query()->where('code', ClaimStatus::REJECTED_CODE)->firstOrFail();
         $request = $this->createDraftRequest($receivable, $targetStatus, $maker);
 

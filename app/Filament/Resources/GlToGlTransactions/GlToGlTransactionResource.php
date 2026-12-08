@@ -75,7 +75,6 @@ class GlToGlTransactionResource extends Resource
 
     private static function canUseResource(User $user): bool
     {
-        return $user->hasAnyRole(['super_admin', 'auditor'])
-            && $user->can('ViewAny:GlToGlTransaction');
+        return $user->can('viewAny', GlToGlTransaction::class);
     }
 }

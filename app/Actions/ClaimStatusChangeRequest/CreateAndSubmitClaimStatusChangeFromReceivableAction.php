@@ -24,11 +24,7 @@ class CreateAndSubmitClaimStatusChangeFromReceivableAction
      */
     public function handle(InsuranceReceivable $receivable, User $user, array $data): ClaimStatusChangeRequest
     {
-        if ($receivable->isTerminal()) {
-            throw ValidationException::withMessages([
-                'insurance_receivable_id' => 'Terminal receivables cannot update claim status.',
-            ]);
-        }
+        $receivable->assertClaimStatusChangeable($data['to_claim_status_id'] ?? null);
 
         $this->assertDecisionTarget($data['to_claim_status_id'] ?? null);
 

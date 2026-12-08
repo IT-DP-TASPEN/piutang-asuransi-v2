@@ -5,6 +5,7 @@ namespace App\Actions\InsuranceReceivable;
 use App\Models\InsuranceReceivable;
 use App\Models\User;
 use App\Services\InsuranceReceivable\InsuranceReceivableInquiryDispatcher;
+use Illuminate\Support\Carbon;
 use Illuminate\Validation\ValidationException;
 
 class CreateInsuranceReceivableAction
@@ -23,6 +24,18 @@ class CreateInsuranceReceivableAction
         if (InsuranceReceivable::loanHasOpenAccountingFollowUp((string) ($data['loan_account_number'] ?? ''))) {
             throw ValidationException::withMessages([
                 'loan_account_number' => 'An earlier receivable of this loan has an open Accounting follow-up. Ask Accounting to close it first.',
+            ]);
+        }
+
+        if (InsuranceReceivable::loanHasActiveReceivable((string) ($data['loan_account_number'] ?? ''))) {
+            throw ValidationException::withMessages([
+                'loan_account_number' => 'This loan already has an active receivable.',
+            ]);
+        }
+
+        if (isset($data['date_of_death']) && Carbon::parse($data['date_of_death'])->isAfter(today())) {
+            throw ValidationException::withMessages([
+                'date_of_death' => 'Date of death cannot be in the future.',
             ]);
         }
 

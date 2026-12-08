@@ -73,6 +73,33 @@ class PerformLoanInquiryAction
 
         $loanOutstanding = $this->moneyValue($data['loanOutStanding'] ?? null);
 
+        // Only the receivable being (re)entered is checked: approval re-inquiries must not fail on another row's input.
+        $isEntry = in_array($insuranceReceivable->workflow_status, [
+            InsuranceReceivable::WORKFLOW_STATUS_DRAFT,
+            InsuranceReceivable::WORKFLOW_STATUS_RETURNED_TO_BRANCH_MAKER,
+        ], true);
+
+        if ($isEntry
+            && (strcasecmp(trim((string) ($data['status'] ?? '')), 'Closed') === 0 || ($loanOutstanding !== null && (float) $loanOutstanding <= 0))) {
+            throw ValidationException::withMessages([
+                'loan_account_number' => "Loan {$insuranceReceivable->loan_account_number} is closed or has no outstanding balance.",
+            ]);
+        }
+
+        if ($isEntry && InsuranceReceivable::loanHasActiveReceivable($insuranceReceivable->loan_account_number, $insuranceReceivable->id)) {
+            throw ValidationException::withMessages([
+                'loan_account_number' => "Loan {$insuranceReceivable->loan_account_number} already has an active receivable.",
+            ]);
+        }
+
+        $startPeriod = $this->dateValue($data['startPeriod'] ?? null);
+
+        if ($startPeriod !== null && $insuranceReceivable->date_of_death !== null && $insuranceReceivable->date_of_death->toDateString() < $startPeriod) {
+            throw ValidationException::withMessages([
+                'date_of_death' => "Date of death is before the loan start date {$startPeriod}.",
+            ]);
+        }
+
         $insuranceReceivable->forceFill([
             'branch_office_id' => $isInitialInquiry ? $branchOffice->id : $insuranceReceivable->branch_office_id,
             'branch_code' => $isInitialInquiry ? $branchCode : $expectedBranchCode,
@@ -86,7 +113,7 @@ class PerformLoanInquiryAction
             'product_id' => $this->stringValue($data['productID'] ?? null),
             'product_name' => $this->stringValue($data['productName'] ?? null),
             'saving_account_for_loan_repayment' => $this->stringValue($data['saForLoanRepayment'] ?? null),
-            'start_period' => $this->dateValue($data['startPeriod'] ?? null),
+            'start_period' => $startPeriod,
             'end_period' => $this->dateValue($data['endPeriod'] ?? null),
             'credit_limit' => $this->moneyValue($data['creditLimit'] ?? null),
             'loan_outstanding' => $loanOutstanding,

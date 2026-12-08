@@ -76,6 +76,7 @@ class GlToGlTransactionPolicy
 
     private function canAccessResource(User $user): bool
     {
-        return $user->hasAnyRole(['super_admin', 'auditor']);
+        // Accounting posts the post-death refund and early-termination GL journals, so it must be able to see them.
+        return $user->hasAnyRole(['super_admin', 'auditor', 'accounting_maker', 'accounting_approver']);
     }
 }

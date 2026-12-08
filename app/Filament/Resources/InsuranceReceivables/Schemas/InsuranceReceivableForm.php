@@ -30,6 +30,7 @@ class InsuranceReceivableForm
                             ->maxLength(255),
                         DatePicker::make('date_of_death')
                             ->label('Date of death')
+                            ->maxDate(today())
                             ->required(),
                         Select::make('death_document_condition')
                             ->label('Death condition')

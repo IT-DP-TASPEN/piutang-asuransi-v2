@@ -355,7 +355,7 @@ class SecurityAuditRegressionTest extends TestCase
     {
         $maker = $this->userWithRole('business_maker', '000');
         $approver = $this->userWithRole('business_approver', '000');
-        $receivable = InsuranceReceivable::factory()->create();
+        $receivable = InsuranceReceivable::factory()->create(['workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED]);
         $request = app(CreateAndSubmitClaimStatusChangeFromReceivableAction::class)->handle($receivable, $maker, [
             'to_claim_status_id' => ClaimStatus::query()->where('code', ClaimStatus::APPROVED_CODE)->value('id'),
         ]);

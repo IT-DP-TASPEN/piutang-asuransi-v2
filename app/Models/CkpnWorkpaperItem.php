@@ -2,10 +2,12 @@
 
 namespace App\Models;
 
+use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Validation\ValidationException;
 
 #[Fillable([
     'ckpn_workpaper_id',
@@ -108,5 +110,22 @@ class CkpnWorkpaperItem extends Model
             InsuranceReceivable::ORIGIN_TYPE_WORKFLOW => 'Insurance Receivable',
             default => (string) $this->origin_type,
         };
+    }
+
+    /** Shared by prepare and submit, so a draft edited after prepare is still checked. */
+    public function assertAdjustmentWithinLimits(mixed $amount, mixed $rate): void
+    {
+        // CKPN is an allowance on what is still owed: it can never exceed the item's remaining receivable.
+        if (BigDecimal::of($amount)->isGreaterThan(BigDecimal::of((string) $this->remaining_receivable_amount))) {
+            throw ValidationException::withMessages([
+                'requested_adjusted_ckpn_amount' => 'Requested adjusted CKPN amount cannot exceed the remaining receivable ('.number_format((float) $this->remaining_receivable_amount, 2).').',
+            ]);
+        }
+
+        if ($rate !== null && $rate !== '' && (BigDecimal::of($rate)->isLessThan('0') || BigDecimal::of($rate)->isGreaterThan('100'))) {
+            throw ValidationException::withMessages([
+                'requested_adjusted_ckpn_rate' => 'Requested adjusted CKPN rate must be between 0 and 100.',
+            ]);
+        }
     }
 }

@@ -56,6 +56,8 @@ class PrepareCkpnAdjustmentDataAction
             ]);
         }
 
+        $item->assertAdjustmentWithinLimits($requestedAmount, $requestedRate);
+
         if ($requestedRate === null || $requestedRate === '') {
             if (BigDecimal::of($item->receivable_amount)->isLessThanOrEqualTo('0')) {
                 throw ValidationException::withMessages([

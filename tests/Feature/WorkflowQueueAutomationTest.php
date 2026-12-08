@@ -168,8 +168,8 @@ class WorkflowQueueAutomationTest extends TestCase
                 ]]),
         ]);
 
-        foreach (['0011234567', null] as $account) {
-            $receivable = $this->receivableFor($maker);
+        foreach ([['0011234567', '3010001000054745'], [null, '3010001000054746']] as [$account, $loan]) {
+            $receivable = $this->receivableFor($maker, ['loan_account_number' => $loan]);
             $this->runInquiryJob($receivable);
 
             $receivable->refresh();
@@ -501,6 +501,7 @@ class WorkflowQueueAutomationTest extends TestCase
         $maker = $this->userWithRole('business_maker', '000');
         $approver = $this->userWithRole('business_approver', '000');
         $receivable = $this->receivableReadyForSubmit($this->userWithRole('branch_maker', '001'));
+        $receivable->forceFill(['workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED])->save();
         $originalStatusId = $receivable->claim_status_id;
         $targetStatus = ClaimStatus::query()->where('code', 'approved')->firstOrFail();
 
