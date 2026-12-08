@@ -448,6 +448,26 @@ class ManualBookDocumentsTest extends TestCase
         $this->assertTrue($receivable->stageLogs()->where('event', 'document_completeness_cancelled')->exists());
     }
 
+    public function test_r5_f05_no_reminders_or_expiry_once_the_claim_is_selesai_or_dibatalkan(): void
+    {
+        $selesai = $this->submittedReceivable('HEKSA SOLUTION INSURANCE');
+        $dibatalkan = $this->submittedReceivable('HEKSA SOLUTION INSURANCE');
+        $open = $this->submittedReceivable('HEKSA SOLUTION INSURANCE');
+        $selesai->forceFill(['claim_lifecycle_status' => InsuranceReceivable::CLAIM_LIFECYCLE_SELESAI])->saveQuietly();
+        $dibatalkan->forceFill(['claim_lifecycle_status' => InsuranceReceivable::CLAIM_LIFECYCLE_DIBATALKAN])->saveQuietly();
+
+        $this->runRemindersOn('2026-06-06');
+        $this->assertNull($selesai->refresh()->nextDocumentReminderDate());
+        $this->runRemindersOn('2026-09-30');
+
+        foreach ([$selesai, $dibatalkan] as $receivable) {
+            $this->assertSame([], $this->reminderDays($receivable));
+            $this->assertNull($receivable->refresh()->documents_expired_at);
+        }
+        $this->assertSame([5], $this->reminderDays($open));
+        $this->assertNotNull($open->refresh()->documents_expired_at);
+    }
+
     public function test_review_d4_cancelling_the_receivable_closes_a_pending_completeness_request(): void
     {
         $receivable = $this->submittedReceivable('HEKSA SOLUTION INSURANCE');

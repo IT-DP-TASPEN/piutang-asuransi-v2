@@ -141,7 +141,7 @@ class PerformLoanInquiryAction
         $rejected = InsuranceReceivable::query()
             ->where('loan_account_number', $insuranceReceivable->loan_account_number)
             ->whereKeyNot($insuranceReceivable->getKey())
-            ->where('workflow_status', InsuranceReceivable::WORKFLOW_STATUS_REJECTED)
+            ->whereIn('workflow_status', [InsuranceReceivable::WORKFLOW_STATUS_REJECTED, InsuranceReceivable::WORKFLOW_STATUS_CANCELLED])
             ->where(fn ($query) => $query
                 ->when($onOper, fn ($query) => $query->orWhereNotNull('original_saving_account_for_loan_repayment'))
                 ->when($atFive, fn ($query) => $query->orWhereNotNull('original_collectability')))

@@ -42,6 +42,8 @@ use Illuminate\Validation\ValidationException;
     'collectability',
     'original_collectability',
     'original_collectability_bpr',
+    'original_collectability_mode',
+    'original_collectability_mode_bpr',
     'dpd',
     'product_id',
     'product_name',
@@ -130,6 +132,8 @@ class InsuranceReceivable extends Model
     public const CLAIM_LIFECYCLE_SELESAI = 'selesai';
 
     public const CLAIM_LIFECYCLE_DIBATALKAN = 'dibatalkan';
+
+    public const CLOSED_CLAIM_LIFECYCLE_STATUSES = [self::CLAIM_LIFECYCLE_SELESAI, self::CLAIM_LIFECYCLE_DIBATALKAN];
 
     public const RECEIVABLE_STATUS_BELUM_TERBENTUK = 'belum_terbentuk';
 
@@ -373,7 +377,14 @@ class InsuranceReceivable extends Model
             && $this->documents_expired_at === null
             && $this->isWorkflowOrigin()
             && ! $this->isTerminal()
+            && ! $this->isClaimClosed()
             && $this->insuranceCompany?->hasReminderConfig() === true;
+    }
+
+    /** Selesai or Dibatalkan: the claim needs no more documents, reminders or expiry notices. */
+    public function isClaimClosed(): bool
+    {
+        return in_array($this->claim_lifecycle_status, self::CLOSED_CLAIM_LIFECYCLE_STATUSES, true);
     }
 
     /**
@@ -589,6 +600,7 @@ class InsuranceReceivable extends Model
         $query->where('origin_type', self::ORIGIN_TYPE_WORKFLOW)
             ->whereNotNull('submitted_at')
             ->whereNotIn('workflow_status', [self::WORKFLOW_STATUS_REJECTED, self::WORKFLOW_STATUS_CANCELLED])
+            ->whereNotIn('claim_lifecycle_status', self::CLOSED_CLAIM_LIFECYCLE_STATUSES)
             ->whereNull('documents_completed_at');
     }
 
@@ -775,6 +787,19 @@ class InsuranceReceivable extends Model
     }
 
     /**
+     * BI and BPR kolek change type to restore. A side saved without its mode goes back to Automatic, Fincloud's default.
+     *
+     * @return array{string, string}
+     */
+    public function originalCollectabilityModes(): array
+    {
+        return [
+            filled($this->original_collectability_mode) ? $this->original_collectability_mode : 'Automatic',
+            filled($this->original_collectability_mode_bpr) ? $this->original_collectability_mode_bpr : 'Automatic',
+        ];
+    }
+
+    /**
      * The earlier receivable of the same loan that saved its BI and BPR collectability before its kolek 5 RPA.
      */
     public function earlierOriginalCollectability(): ?self
@@ -784,7 +809,7 @@ class InsuranceReceivable extends Model
             ->whereKeyNot($this->getKey())
             ->whereNotNull('original_collectability')
             ->latest('id')
-            ->first(['id', 'original_collectability', 'original_collectability_bpr']);
+            ->first(['id', 'original_collectability', 'original_collectability_bpr', 'original_collectability_mode', 'original_collectability_mode_bpr']);
     }
 
     /**

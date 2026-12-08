@@ -27,6 +27,17 @@ class UserForm
                             ->required()
                             ->maxLength(255)
                             ->unique(ignoreRecord: true),
+                        TextInput::make('phone_number')
+                            ->label('WhatsApp Number')
+                            ->tel()
+                            ->placeholder('628xxxxxxxxxx')
+                            ->helperText('KC claim notifications are sent here. 0812… and +62 812… are saved as 62812….')
+                            // Validate and save the normalised number, so 0812… and 62812… collide on the unique column.
+                            ->mutateStateForValidationUsing(fn (?string $state): ?string => self::normalisePhoneNumber($state))
+                            ->dehydrateStateUsing(fn (?string $state): ?string => self::normalisePhoneNumber($state))
+                            ->regex('/^62\d{8,13}$/')
+                            ->validationMessages(['regex' => 'Use an Indonesian mobile number, e.g. 628123456789.'])
+                            ->unique(ignoreRecord: true),
                         TextInput::make('username')
                             ->required()
                             ->maxLength(255)
@@ -67,5 +78,13 @@ class UserForm
                             ->dehydrated(false),
                     ]),
             ]);
+    }
+
+    public static function normalisePhoneNumber(?string $phone): ?string
+    {
+        // Only separators are stripped, so input like 'abc' fails validation instead of erasing the number.
+        $phone = preg_replace('/[\s\-().+]/', '', (string) $phone);
+
+        return $phone === '' ? null : preg_replace('/^0/', '62', $phone);
     }
 }

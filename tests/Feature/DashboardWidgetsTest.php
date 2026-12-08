@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Actions\InsuranceReceivable\AutoSubmitInsuranceReceivableForInitialApprovalAction;
+use App\Actions\InsuranceReceivable\CancelInsuranceReceivableAction;
 use App\Filament\Resources\InsuranceReceivables\Pages\ListInsuranceReceivables;
 use App\Filament\Widgets\CkpnStatusWidget;
 use App\Filament\Widgets\KeyNumbersWidget;
@@ -160,6 +161,23 @@ class DashboardWidgetsTest extends TestCase
             ->assertSee('1 receivable with a failed RPA / core call')
             ->assertSee('Budi — Core banking timeout')
             ->assertDontSee('No pending actions');
+    }
+
+    public function test_r5_f06_cancelled_receivable_no_longer_counts_as_failed_call(): void
+    {
+        Queue::fake();
+        $user = $this->userWithRole('it_maker', '000');
+        $this->actingAs($user);
+        $receivable = InsuranceReceivable::factory()->create([
+            'customer_name' => 'Budi',
+            'last_error_message' => 'Core banking timeout',
+            'workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RETURNED_TO_BRANCH_MAKER,
+            'system_status' => InsuranceReceivable::SYSTEM_STATUS_INQUIRY_FAILED,
+        ]);
+
+        app(CancelInsuranceReceivableAction::class)->handle($receivable, $user, 'Batal');
+
+        Livewire::test(NeedsAttentionWidget::class)->assertDontSee('failed RPA / core call')->assertDontSee('Budi');
     }
 
     public function test_approver_sees_requests_waiting_for_them(): void

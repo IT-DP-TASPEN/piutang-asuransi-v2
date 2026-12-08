@@ -2,6 +2,7 @@
 
 namespace App\Actions\InsuranceReceivable;
 
+use App\Jobs\RunKolekRpaJob;
 use App\Models\InsuranceReceivable;
 use App\Models\User;
 use App\Services\InsuranceReceivable\InsuranceReceivableStageLogger;
@@ -38,6 +39,8 @@ class CancelInsuranceReceivableAction
 
             $insuranceReceivable->forceFill([
                 'workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_CANCELLED,
+                // The error belonged to the ended workflow; only a failed hand-back RPA may set it again.
+                'last_error_message' => null,
             ])->save();
 
             $this->stageLogger->log(
@@ -51,6 +54,8 @@ class CancelInsuranceReceivableAction
                 ],
                 actor: $user,
             );
+
+            RunKolekRpaJob::dispatchHandBack($insuranceReceivable, $user);
 
             return $insuranceReceivable->refresh();
         });

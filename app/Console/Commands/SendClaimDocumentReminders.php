@@ -31,6 +31,7 @@ class SendClaimDocumentReminders extends Command
             ->with('insuranceCompany')
             ->where(fn (Builder $query) => $query->whereNull('origin_type')->orWhere('origin_type', InsuranceReceivable::ORIGIN_TYPE_WORKFLOW))
             ->whereNotIn('workflow_status', [InsuranceReceivable::WORKFLOW_STATUS_REJECTED, InsuranceReceivable::WORKFLOW_STATUS_CANCELLED])
+            ->whereNotIn('claim_lifecycle_status', InsuranceReceivable::CLOSED_CLAIM_LIFECYCLE_STATUSES)
             ->whereNotNull('submitted_at')
             ->whereNull('documents_completed_at')
             ->whereNull('documents_expired_at')

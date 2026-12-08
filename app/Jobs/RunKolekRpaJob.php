@@ -76,6 +76,7 @@ class RunKolekRpaJob implements ShouldQueue
                     5,
                     5,
                     'Manual',
+                    'Manual',
                     $receivable,
                     $requestedBy,
                 ),
@@ -89,7 +90,8 @@ class RunKolekRpaJob implements ShouldQueue
                     $receivable->loan_account_number,
                     (int) $receivable->original_collectability,
                     (int) ($receivable->original_collectability_bpr ?? $receivable->original_collectability),
-                    'Manual',
+                    $receivable->originalCollectabilityModes()[0],
+                    $receivable->originalCollectabilityModes()[1],
                     $receivable,
                     $requestedBy,
                 ),
@@ -100,17 +102,30 @@ class RunKolekRpaJob implements ShouldQueue
             return;
         }
 
-        $receivable->forceFill(['last_error_message' => null])->saveQuietly();
+        // Another RPA operation's failure stays on the receivable until that operation itself succeeds.
+        if (! $this->otherOperationFailed($receivable)) {
+            $receivable->forceFill(['last_error_message' => null])->saveQuietly();
+        }
 
-        // Remember the pre-RPA collectability so a Reject can put it back. A loan already at 5 from an earlier
-        // rejected receivable takes the value that receivable saved.
+        // Remember the pre-RPA collectability so a Reject can put it back. A loan already at 5/5 from an earlier
+        // rejected receivable takes the values that receivable saved; without one, 5/5 and its modes are the original.
         if ($this->operation === self::OPERATION_COLLECTABILITY && blank($receivable->original_collectability)) {
             $bi = $metadata['old_kolek_bi'] ?? null;
             $bpr = $metadata['old_kolek_bpr'] ?? null;
             $earlier = $receivable->earlierOriginalCollectability();
-            $receivable->forceFill(is_int($bi) && is_int($bpr) && ($bi !== 5 || $bpr !== 5)
-                ? ['original_collectability' => (string) $bi, 'original_collectability_bpr' => (string) $bpr]
-                : ['original_collectability' => $earlier?->original_collectability, 'original_collectability_bpr' => $earlier?->original_collectability_bpr],
+            $receivable->forceFill(is_int($bi) && is_int($bpr) && ($bi !== 5 || $bpr !== 5 || $earlier === null)
+                ? [
+                    'original_collectability' => (string) $bi,
+                    'original_collectability_bpr' => (string) $bpr,
+                    'original_collectability_mode' => $metadata['old_change_type_bi'] ?? null,
+                    'original_collectability_mode_bpr' => $metadata['old_change_type_bpr'] ?? null,
+                ]
+                : [
+                    'original_collectability' => $earlier?->original_collectability,
+                    'original_collectability_bpr' => $earlier?->original_collectability_bpr,
+                    'original_collectability_mode' => $earlier?->original_collectability_mode,
+                    'original_collectability_mode_bpr' => $earlier?->original_collectability_mode_bpr,
+                ],
             )->saveQuietly();
         }
 
@@ -121,7 +136,7 @@ class RunKolekRpaJob implements ShouldQueue
                 self::OPERATION_OPER_ACCOUNT => 'RPA submitted the repayment account change to branch OPER in Fincloud. Awaiting approval in Fincloud before BM approval.',
                 self::OPERATION_COLLECTABILITY => 'RPA submitted the collectability change to 5 (Manual) in Fincloud. Awaiting IT approval in Fincloud.',
                 self::OPERATION_RESTORE_REPAYMENT_ACCOUNT => "RPA submitted the repayment account change back to {$receivable->original_saving_account_for_loan_repayment} in Fincloud. Awaiting approval in Fincloud.",
-                self::OPERATION_RESTORE_COLLECTABILITY => "RPA submitted the collectability change back to BI {$receivable->original_collectability} / BPR ".($receivable->original_collectability_bpr ?? $receivable->original_collectability).' (Manual) in Fincloud. Awaiting approval in Fincloud.',
+                self::OPERATION_RESTORE_COLLECTABILITY => "RPA submitted the collectability change back to BI {$receivable->original_collectability} / BPR ".($receivable->original_collectability_bpr ?? $receivable->original_collectability).' ('.implode(' / ', $receivable->originalCollectabilityModes()).') in Fincloud. Awaiting approval in Fincloud.',
             },
             metadata: $metadata,
             actor: $requestedBy,
@@ -140,24 +155,30 @@ class RunKolekRpaJob implements ShouldQueue
     }
 
     /**
+     * Hands the loan back after Reject or Cancel: undo the OPER repayment account and the kolek 5 the receivable asked for.
+     */
+    public static function dispatchHandBack(InsuranceReceivable $receivable, User $user): void
+    {
+        foreach ([self::OPERATION_RESTORE_REPAYMENT_ACCOUNT, self::OPERATION_RESTORE_COLLECTABILITY] as $operation) {
+            if (self::isApplicable($receivable, $operation)) {
+                self::dispatch($receivable->id, $operation, $user->id)->afterCommit();
+            }
+        }
+    }
+
+    /**
      * Whether the receivable is still at the stage this RPA operation belongs to.
      */
     public static function isApplicable(InsuranceReceivable $receivable, string $operation): bool
     {
-        $rejected = $receivable->workflow_status === InsuranceReceivable::WORKFLOW_STATUS_REJECTED;
-
-        // A rejected receivable hands the loan back: the repayment account and collectability it changed are restored.
-        if ($rejected) {
+        // A rejected or cancelled receivable hands the loan back: the repayment account and collectability it changed are restored.
+        if ($receivable->isTerminal()) {
             return match ($operation) {
                 self::OPERATION_RESTORE_REPAYMENT_ACCOUNT => $receivable->hasOperRpaRun()
                     && filled($receivable->original_saving_account_for_loan_repayment),
                 self::OPERATION_RESTORE_COLLECTABILITY => filled($receivable->original_collectability),
                 default => false,
             };
-        }
-
-        if ($receivable->isTerminal()) {
-            return false;
         }
 
         return match ($operation) {
@@ -185,6 +206,15 @@ class RunKolekRpaJob implements ShouldQueue
                 ->whereIn('event', ["{$operation}_rpa_succeeded", "{$operation}_rpa_failed"])
                 ->latest('id')
                 ->value('event') === "{$operation}_rpa_failed";
+    }
+
+    private function otherOperationFailed(InsuranceReceivable $receivable): bool
+    {
+        $operations = [self::OPERATION_OPER_ACCOUNT, self::OPERATION_COLLECTABILITY, self::OPERATION_RESTORE_REPAYMENT_ACCOUNT, self::OPERATION_RESTORE_COLLECTABILITY];
+
+        return collect($operations)
+            ->reject(fn (string $operation): bool => $operation === $this->operation)
+            ->contains(fn (string $operation): bool => self::canRetry($receivable, $operation));
     }
 
     private function logFailure(InsuranceReceivable $receivable, InsuranceReceivableStageLogger $logger, string $message): void

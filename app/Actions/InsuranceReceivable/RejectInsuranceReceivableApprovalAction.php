@@ -45,6 +45,8 @@ class RejectInsuranceReceivableApprovalAction
 
             $insuranceReceivable->forceFill([
                 'workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_REJECTED,
+                // The error belonged to the ended workflow; only a failed hand-back RPA may set it again.
+                'last_error_message' => null,
             ])->save();
 
             $this->stageLogger->log(
@@ -63,12 +65,7 @@ class RejectInsuranceReceivableApprovalAction
                 $this->openFollowUpIfNeeded($insuranceReceivable, $repayment, $user, $request);
             }
 
-            // Hand the loan back: undo the OPER repayment account and the kolek 5 this receivable asked Fincloud for.
-            foreach ([RunKolekRpaJob::OPERATION_RESTORE_REPAYMENT_ACCOUNT, RunKolekRpaJob::OPERATION_RESTORE_COLLECTABILITY] as $operation) {
-                if (RunKolekRpaJob::isApplicable($insuranceReceivable, $operation)) {
-                    RunKolekRpaJob::dispatch($insuranceReceivable->id, $operation, $user->id)->afterCommit();
-                }
-            }
+            RunKolekRpaJob::dispatchHandBack($insuranceReceivable, $user);
 
             return $insuranceReceivable->refresh();
         }));

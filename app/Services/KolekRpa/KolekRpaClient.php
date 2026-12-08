@@ -110,7 +110,7 @@ class KolekRpaClient
      *
      * @return array<string, mixed>
      */
-    public function updateCollectability(string $loanAccount, int $kolekBi, int $kolekBpr, string $changeType, ?Model $related = null, ?User $requestedBy = null): array
+    public function updateCollectability(string $loanAccount, int $kolekBi, int $kolekBpr, string $changeTypeBi, string $changeTypeBpr, ?Model $related = null, ?User $requestedBy = null): array
     {
         $loanAccount = trim($loanAccount);
         $session = $this->login($loanAccount, $related, $requestedBy);
@@ -134,14 +134,16 @@ class KolekRpaClient
             'branch' => substr($loanAccount, 3, 3),
             'old_kolek_bi' => $detail['kolekbi'],
             'old_kolek_bpr' => $detail['kolekbpr'],
+            'old_change_type_bi' => trim($detail['updatekolekbi']),
+            'old_change_type_bpr' => trim($detail['updatekolekbpr']),
             'new_kolek' => $kolekBi,
             'new_kolek_bpr' => $kolekBpr,
         ];
 
         if ($detail['kolekbi'] === $kolekBi && $detail['kolekbpr'] === $kolekBpr
-            && strcasecmp(trim($detail['updatekolekbi']), $changeType) === 0
-            && strcasecmp(trim($detail['updatekolekbpr']), $changeType) === 0) {
-            return [...$result, 'status' => 'SKIPPED', 'reason' => "collectability and change type already {$kolekBi}/{$kolekBpr}/{$changeType}"];
+            && strcasecmp(trim($detail['updatekolekbi']), $changeTypeBi) === 0
+            && strcasecmp(trim($detail['updatekolekbpr']), $changeTypeBpr) === 0) {
+            return [...$result, 'status' => 'SKIPPED', 'reason' => "collectability and change type already {$kolekBi}/{$kolekBpr}/{$changeTypeBi}/{$changeTypeBpr}"];
         }
 
         $this->request('POST', '/pinjaman/updateManualKolek/pembuatan/pinjaman', [
@@ -157,8 +159,8 @@ class KolekRpaClient
             'nilai_kolekbprlama' => (string) $detail['kolekbpr'],
             'nilai_kolekbi' => (string) $kolekBi,
             'nilai_kolekbpr' => (string) $kolekBpr,
-            'jenisperubahan_kolekbi' => $changeType,
-            'jenisperubahan_kolekbpr' => $changeType,
+            'jenisperubahan_kolekbi' => $changeTypeBi,
+            'jenisperubahan_kolekbpr' => $changeTypeBpr,
             'status_dokumen' => 'Diajukan',
         ], $session, $related, $requestedBy);
 

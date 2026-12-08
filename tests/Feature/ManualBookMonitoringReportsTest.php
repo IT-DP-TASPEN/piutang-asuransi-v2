@@ -135,6 +135,24 @@ class ManualBookMonitoringReportsTest extends TestCase
             ->assertTableColumnStateSet('document_expiry_state', 'Lewat', $flagged);
     }
 
+    public function test_r5_k5_closed_claims_leave_the_document_tabs(): void
+    {
+        $open = $this->claim(['submitted_at' => today()->subDays(31)->setTime(9, 0)]);
+        $closed = collect([InsuranceReceivable::CLAIM_LIFECYCLE_SELESAI, InsuranceReceivable::CLAIM_LIFECYCLE_DIBATALKAN])
+            ->map(function (string $status): InsuranceReceivable {
+                $claim = $this->claim(['submitted_at' => today()->subDays(31)->setTime(9, 0)]);
+                $claim->forceFill(['claim_lifecycle_status' => $status])->saveQuietly();
+
+                return $claim;
+            })->all();
+
+        foreach ([ListInsuranceReceivables::TAB_DOCUMENTS_INCOMPLETE, ListInsuranceReceivables::TAB_DOCUMENTS_EXPIRY] as $tab) {
+            $this->tab($this->staf, $tab)
+                ->assertCanSeeTableRecords([$open])
+                ->assertCanNotSeeTableRecords($closed);
+        }
+    }
+
     public function test_approved_unpaid_tab_shows_decision_date_and_tat(): void
     {
         $unpaid = $this->claim(['insurance_company_id' => $this->company('PT ASURANSI JIWA RELIANCE')->id]);
