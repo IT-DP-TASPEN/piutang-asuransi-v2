@@ -749,6 +749,15 @@ class InsuranceReceivable extends Model
     }
 
     /**
+     * Remaining balance at the end of a cutoff date (bind it once): payments made after it are added back (owner decision D2).
+     * date() because a datetime cast stores paid_at with a time part on SQLite; MySQL's DATE column is unaffected.
+     */
+    public static function remainingAtCutoffSql(): string
+    {
+        return '(insurance_receivables.remaining_receivable_amount + (select coalesce(sum(amount), 0) from receivable_payments where receivable_payments.insurance_receivable_id = insurance_receivables.id and date(receivable_payments.paid_at) > ?))';
+    }
+
+    /**
      * @return HasMany<ClaimStatusChangeRequest, $this>
      */
     public function claimStatusChangeRequests(): HasMany

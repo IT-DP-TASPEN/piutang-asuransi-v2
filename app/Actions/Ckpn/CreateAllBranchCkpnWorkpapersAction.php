@@ -41,7 +41,7 @@ class CreateAllBranchCkpnWorkpapersAction
         }
 
         try {
-            $branches = $this->targetBranches();
+            $branches = $this->targetBranches(array_filter((array) ($data['branch_office_ids'] ?? [])));
 
             if ($branches->isEmpty()) {
                 throw ValidationException::withMessages([
@@ -51,8 +51,9 @@ class CreateAllBranchCkpnWorkpapersAction
 
             try {
                 return DB::transaction(function () use ($period, $branches, $user): Collection {
-                    $this->readinessValidator->assertNoPendingInsuranceReceivables($period, null);
-                    $this->readinessValidator->assertNoPendingClaimStatusUpdates($period, null);
+                    $branchIds = $branches->pluck('id')->all();
+                    $this->readinessValidator->assertNoPendingInsuranceReceivables($period, $branchIds);
+                    $this->readinessValidator->assertNoPendingClaimStatusUpdates($period, $branchIds);
                     $this->readinessValidator->assertNoDuplicateWorkpapersForBranches($period, $branches);
 
                     $workpapers = $branches->map(fn (BranchOffice $branch): CkpnWorkpaper => CkpnWorkpaper::query()->create(
@@ -80,13 +81,17 @@ class CreateAllBranchCkpnWorkpapersAction
     }
 
     /**
+     * The selected active operational branches; none selected means all of them.
+     *
+     * @param  array<int|string>  $branchOfficeIds
      * @return Collection<int, BranchOffice>
      */
-    private function targetBranches(): Collection
+    private function targetBranches(array $branchOfficeIds): Collection
     {
         return BranchOffice::query()
             ->where('is_active', true)
             ->where('branch_code', '!=', '000')
+            ->when($branchOfficeIds !== [], fn ($query) => $query->whereIn('id', $branchOfficeIds))
             ->orderBy('branch_code')
             ->orderBy('id')
             ->get();

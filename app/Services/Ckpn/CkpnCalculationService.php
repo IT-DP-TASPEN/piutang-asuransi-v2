@@ -43,24 +43,19 @@ class CkpnCalculationService
         return $strategy->calculate($input, $rule);
     }
 
-    public static function ageBucketFor(int $ageDays): CkpnAgeBucket
+    // ponytail: only bucket weights are effective-dated; boundary, new/deleted bucket and rule switches apply immediately (audit-logged only). Version whole rows if backdated reruns need them.
+    public static function ageBucketFor(int $ageMonths): CkpnAgeBucket
     {
         $ageBucket = CkpnAgeBucket::query()
             ->where('is_active', true)
-            ->where(function ($query) use ($ageDays): void {
-                $query->whereNull('min_days')
-                    ->orWhere('min_days', '<=', $ageDays);
-            })
-            ->where(function ($query) use ($ageDays): void {
-                $query->whereNull('max_days')
-                    ->orWhere('max_days', '>=', $ageDays);
-            })
-            ->orderBy('min_days')
+            ->where(fn ($query) => $query->whereNull('min_months')->orWhere('min_months', '<=', $ageMonths))
+            ->where(fn ($query) => $query->whereNull('max_months')->orWhere('max_months', '>=', $ageMonths))
+            ->orderBy('min_months')
             ->first();
 
         if (! $ageBucket instanceof CkpnAgeBucket) {
             throw ValidationException::withMessages([
-                'age_days' => "No active CKPN age bucket matches {$ageDays} days.",
+                'age_months' => "No active CKPN age bucket matches {$ageMonths} months.",
             ]);
         }
 

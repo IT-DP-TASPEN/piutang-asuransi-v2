@@ -20,11 +20,11 @@ class CkpnAgeBucketsTable
                 TextColumn::make('name')
                     ->searchable()
                     ->sortable(),
-                TextColumn::make('min_days')
-                    ->label('Min days')
+                TextColumn::make('min_months')
+                    ->label('Min months')
                     ->sortable(),
-                TextColumn::make('max_days')
-                    ->label('Max days')
+                TextColumn::make('max_months')
+                    ->label('Max months')
                     ->placeholder('No limit')
                     ->sortable(),
                 TextColumn::make('ckpn_weight')

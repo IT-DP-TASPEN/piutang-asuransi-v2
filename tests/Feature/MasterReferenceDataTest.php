@@ -3,10 +3,12 @@
 namespace Tests\Feature;
 
 use App\Models\BranchOffice;
+use App\Models\CkpnAgeBucket;
 use App\Models\CkpnCalculationRule;
 use App\Models\ClaimStatus;
 use App\Models\InsuranceCompany;
 use App\Models\User;
+use App\Services\Ckpn\Strategies\SumCappedThreeFactorsStrategy;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
@@ -41,10 +43,12 @@ class MasterReferenceDataTest extends TestCase
         $this->assertDatabaseMissing('claim_statuses', ['code' => 'installment_insurance']);
 
         $activeRule = CkpnCalculationRule::query()->where('is_active', true)->sole();
-        $this->assertSame('average_three_factors', $activeRule->code);
+        $this->assertSame('sum_capped_three_factors', $activeRule->code);
+        $this->assertSame(SumCappedThreeFactorsStrategy::class, $activeRule->strategy_class);
+        $this->assertSame(1, CkpnCalculationRule::query()->count());
         $this->assertSame(
-            'App\\Services\\Ckpn\\Strategies\\AverageThreeFactorsStrategy',
-            $activeRule->strategy_class,
+            ['1 - 6 bulan', '7 - 12 bulan', '13 - 18 bulan', '19 - 24 bulan', '> 24 bulan'],
+            CkpnAgeBucket::query()->orderBy('min_months')->pluck('name')->all(),
         );
 
         $testUser = User::query()->where('email', 'test@example.com')->firstOrFail();

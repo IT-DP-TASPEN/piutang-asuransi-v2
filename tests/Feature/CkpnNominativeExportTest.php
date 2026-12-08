@@ -46,7 +46,6 @@ class CkpnNominativeExportTest extends TestCase
         $this->item($workpaper, [
             'insurance_receivable_id' => $receivable->id,
             'remaining_receivable_amount' => '777.77',
-            'claim_status_keterangan' => 'SNAPSHOT KETERANGAN',
             'snapshot' => [
                 'source' => 'Insurance Receivable',
                 'date_of_death' => '2026-01-15',
@@ -63,25 +62,40 @@ class CkpnNominativeExportTest extends TestCase
         $this->item($nextPeriod, ['customer_name' => 'Other Period Customer']);
         $receivable->forceFill(['loan_account_number' => 'LIVE-CHANGED'])->save();
 
+        Carbon::setTestNow('2026-07-02 09:30:00');
         $response = app(ExportCkpnNominativeAction::class)->handle('2026-06-15', $user);
         [$items, $summary] = $this->sheets($response);
+        [$block, $table] = [array_slice($items, 0, 4), array_slice($items, 4)];
 
         $this->assertSame('attachment; filename=nominatif-ckpn-2026-06-15.xlsx', $response->headers->get('Content-Disposition'));
-        $this->assertCount(3, $items);
-        $this->assertSame($this->headers(), $items[0]);
-        $this->assertSame([1, 2], array_column(array_slice($items, 1), 0));
-        $this->assertSame(['001', '002'], array_column(array_slice($items, 1), 1));
-        $this->assertSame('SNAP-LOAN', $items[1][5]);
-        $this->assertSame('SNAP-ALT', $items[1][6]);
-        $this->assertSame('SNAPSHOT KETERANGAN', $items[1][11]);
-        $this->assertSame(777.77, $items[1][14]);
-        $this->assertEqualsWithDelta(0.125, $items[1][18], 0.0000001);
-        $this->assertSame(222.22, $items[1][20]);
-        $this->assertSame(150.30, $items[1][21]);
-        $this->assertInstanceOf(DateTimeInterface::class, $items[1][8]);
-        $this->assertSame('2026-01-15', $items[1][8]->format('Y-m-d'));
-        $this->assertSame('Branch Two Customer', $items[2][4]);
-        $this->assertNotContains('Other Period Customer', array_column($items, 4));
+        $this->assertSame(['Tanggal Valuasi CKPN', 'Kantor Cabang', 'Dibuat oleh', 'Dibuat pada'], array_column($block, 0));
+        $this->assertSame('2026-06-15', $block[0][1]->format('Y-m-d'));
+        $this->assertSame('Semua Cabang', $block[1][1]);
+        $this->assertSame($user->name, $block[2][1]);
+        $this->assertSame('2026-07-02 09:30:00', $block[3][1]);
+        $this->assertCount(6, $table);
+        $this->assertSame($this->headers(), $table[0]);
+        $this->assertSame([1, 'Subtotal 001', 2, 'Subtotal 002', 'GRAND TOTAL'], [$table[1][0], $table[2][1], $table[3][0], $table[4][1], $table[5][1]]);
+        $this->assertSame(['001', '-', '-'], [$table[1][1], $table[1][3], $table[1][8]]);
+        $this->assertSame('SNAP-LOAN', $table[1][6]);
+        $this->assertSame('SNAP-ALT', $table[1][7]);
+        $this->assertSame(4, $table[1][12]);
+        $this->assertSame('ON PROSES', $table[1][13]);
+        $this->assertSame(777.77, $table[1][15]);
+        $this->assertEqualsWithDelta(0.25, $table[1][16], 0.0000001);
+        $this->assertEqualsWithDelta(0.10, $table[1][17], 0.0000001);
+        $this->assertEqualsWithDelta(0.05, $table[1][18], 0.0000001);
+        $this->assertEqualsWithDelta(0.125, $table[1][19], 0.0000001);
+        $this->assertSame(100.10, $table[1][20]);
+        $this->assertSame(222.22, $table[1][21]);
+        $this->assertSame(150.30, $table[1][22]);
+        $this->assertInstanceOf(DateTimeInterface::class, $table[1][10]);
+        $this->assertSame('2026-01-15', $table[1][10]->format('Y-m-d'));
+        $this->assertSame([777.77, 100.10, 150.30], [$table[2][15], $table[2][20], $table[2][22]]);
+        $this->assertSame('Branch Two Customer', $table[3][5]);
+        $this->assertSame([1000.50, 100.10, 150.30], [$table[4][15], $table[4][20], $table[4][22]]);
+        $this->assertSame([1778.27, 200.20, 300.60], [$table[5][15], $table[5][20], $table[5][22]]);
+        $this->assertNotContains('Other Period Customer', array_column($table, 5));
 
         $this->assertSame(['Kode Cabang', 'Nama Cabang', 'Jumlah Debitur', 'Sisa Piutang', 'CKPN Periode Sebelumnya', 'CKPN Efektif', 'Selisih (Dijurnal)'], $summary[0]);
         $this->assertEquals(['001', 1, 777.77, 100.0, 150.30, 50.30], [$summary[1][0], $summary[1][2], $summary[1][3], $summary[1][4], $summary[1][5], $summary[1][6]]);
@@ -101,7 +115,8 @@ class CkpnNominativeExportTest extends TestCase
 
         [$items, $summary] = $this->sheets(app(ExportCkpnNominativeAction::class)->handle('2026-06-15', $user));
 
-        $this->assertCount(2, $items);
+        // Header block, column headers, one item, its subtotal and the grand total: the empty branch adds no rows.
+        $this->assertCount(8, $items);
         // The empty branch still journals the reversal of last period's CKPN.
         $this->assertEquals(['002', 0, 0.0, 40.0, 0.0, -40.0], [$summary[2][0], $summary[2][2], $summary[2][3], $summary[2][4], $summary[2][5], $summary[2][6]]);
     }
@@ -114,7 +129,7 @@ class CkpnNominativeExportTest extends TestCase
         $this->item($this->workpaper(CkpnWorkpaper::STATUS_APPROVED, '001'));
         $this->item($this->workpaper(CkpnWorkpaper::STATUS_REJECTED, '002'), ['branch_code' => '002']);
 
-        $this->assertExportBlocked($user, 'All CKPN workpapers for this date must be approved first. Not yet approved: 002.');
+        $this->assertExportBlocked($user, 'All selected CKPN workpapers for this date must be approved first. Not yet approved: 002.');
     }
 
     public function test_nominative_requires_every_workpaper_approved_and_no_pending_adjustment(): void
@@ -144,7 +159,25 @@ class CkpnNominativeExportTest extends TestCase
 
         $adjustment->forceFill(['status' => CkpnAdjustment::STATUS_CANCELLED])->save();
 
-        $this->assertCount(2, $this->sheets(app(ExportCkpnNominativeAction::class)->handle('2026-06-15', $user))[0]);
+        $this->assertCount(8, $this->sheets(app(ExportCkpnNominativeAction::class)->handle('2026-06-15', $user))[0]);
+    }
+
+    public function test_nominative_branch_filter_exports_and_checks_only_the_selected_branches(): void
+    {
+        $this->seedDependencies();
+        $user = $this->userWithRole('accounting_maker', '000');
+        $approved = $this->workpaper(CkpnWorkpaper::STATUS_APPROVED, '001');
+        $this->item($approved);
+        $this->item($this->workpaper(CkpnWorkpaper::STATUS_SUBMITTED, '002'), ['branch_code' => '002', 'customer_name' => 'Unapproved Branch']);
+
+        $this->assertExportBlocked($user, 'Not yet approved: 002');
+
+        [$items, $summary] = $this->sheets(app(ExportCkpnNominativeAction::class)->handle('2026-06-15', $user, [$approved->branch_office_id]));
+
+        $this->assertSame("001 - {$approved->branchOffice->branch_name}", $items[1][1]);
+        $this->assertNotContains('Unapproved Branch', array_column($items, 5));
+        $this->assertSame(['Subtotal 001', 'GRAND TOTAL'], [$items[6][1], $items[7][1]]);
+        $this->assertSame(['001', 'TOTAL'], [$summary[1][0], $summary[2][0]]);
     }
 
     public function test_nominative_is_central_only_and_downloads_from_list_page(): void
@@ -179,6 +212,8 @@ class CkpnNominativeExportTest extends TestCase
             BranchOfficeSeeder::class,
             RolePermissionSeeder::class,
         ]);
+        // The export needs a workpaper for every active branch; these tests use 001 and 002 only.
+        BranchOffice::query()->whereNotIn('branch_code', ['000', '001', '002'])->update(['is_active' => false]);
     }
 
     private function workpaper(string $status, string $branchCode, string $period = '2026-06-15'): CkpnWorkpaper
@@ -221,11 +256,10 @@ class CkpnNominativeExportTest extends TestCase
             'insurance_company_name' => 'ASKRINDO',
             'claim_status_code' => 'on_process',
             'claim_status_name' => 'ON PROSES',
-            'claim_status_keterangan' => 'ON PROSES',
             'receivable_formation_date' => '2026-02-01',
             'receivable_amount' => '1000.50',
             'remaining_receivable_amount' => '1000.50',
-            'age_days' => 143,
+            'age_months' => 4,
             'age_bucket_name' => '1 - 6 bulan',
             'insurance_company_weight' => '25.0000',
             'age_weight' => '5.0000',
@@ -256,27 +290,28 @@ class CkpnNominativeExportTest extends TestCase
     {
         return [
             'No',
-            'Cabang',
+            'Kantor Cabang',
             'Jenis Piutang / Source',
+            'Nomor Klaim / Registrasi',
             'CIF',
-            'Nama Debitur',
+            'Nama Debitur / Tertanggung',
             'No Rekening Kredit',
             'No Rekening Alternatif',
+            'Nomor Polis / Sertifikat',
             'Perusahaan Asuransi',
             'Tanggal Meninggal',
-            'Tanggal Pembentukan Piutang',
+            'Tanggal Piutang Terbentuk',
+            'Usia Piutang (bulan)',
             'Status Klaim',
-            'Keterangan Status Klaim',
-            'Umur Piutang',
             'Nominal Piutang',
-            'Sisa Piutang',
-            'Faktor Asuransi',
-            'Faktor Umur Piutang',
-            'Faktor Status Klaim Digunakan',
-            'Bobot CKPN',
-            'Calculated CKPN',
+            'Saldo Piutang',
+            'Bobot SLA %',
+            'Bobot Status Klaim %',
+            'Bobot Usia Piutang %',
+            'Persentase CKPN %',
+            'Nilai CKPN',
             'Adjustment Delta',
-            'Effective CKPN',
+            'CKPN Efektif',
             'Catatan Adjustment',
         ];
     }

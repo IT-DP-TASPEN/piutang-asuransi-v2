@@ -108,15 +108,18 @@ class DashboardWidgetsTest extends TestCase
         $this->actingAs($this->userWithRole('super_admin', '000'));
         $formed = fn (string $date, string $amount) => InsuranceReceivable::factory()->legacy()->create(['receivable_formation_date' => $date, 'receivable_amount' => $amount]);
         $formed(today()->toDateString(), '1000000.00');
-        $formed(today()->subDays(180)->toDateString(), '2000000.00');
-        $formed(today()->subDays(181)->toDateString(), '4000000.00');
-        $formed(today()->subDays(366)->toDateString(), '8000000.00');
+        $formed(today()->subMonthsNoOverflow(6)->toDateString(), '2000000.00');
+        $formed(today()->subMonthsNoOverflow(7)->toDateString(), '4000000.00');
+        $formed(today()->subMonthsNoOverflow(13)->toDateString(), '16000000.00');
+        $formed(today()->subMonthsNoOverflow(25)->toDateString(), '8000000.00');
 
         $aging = collect(ReceivableDashboard::aging())->keyBy('label');
 
         $this->assertEquals(['label' => '1 - 6 bulan', 'amount' => 3000000.0, 'count' => 2], $aging['1 - 6 bulan']);
         $this->assertEquals(['label' => '7 - 12 bulan', 'amount' => 4000000.0, 'count' => 1], $aging['7 - 12 bulan']);
-        $this->assertEquals(['label' => '> 12 bulan', 'amount' => 8000000.0, 'count' => 1], $aging['> 12 bulan']);
+        $this->assertEquals(['label' => '13 - 18 bulan', 'amount' => 16000000.0, 'count' => 1], $aging['13 - 18 bulan']);
+        $this->assertEquals(['label' => '19 - 24 bulan', 'amount' => 0.0, 'count' => 0], $aging['19 - 24 bulan']);
+        $this->assertEquals(['label' => '> 24 bulan', 'amount' => 8000000.0, 'count' => 1], $aging['> 24 bulan']);
         $this->assertFalse($aging->has('No formation date'));
     }
 

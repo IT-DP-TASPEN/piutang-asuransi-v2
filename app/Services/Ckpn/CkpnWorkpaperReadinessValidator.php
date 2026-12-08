@@ -99,10 +99,10 @@ class CkpnWorkpaperReadinessValidator
         ]);
     }
 
-    public function assertNoPendingInsuranceReceivables(Carbon|string $period, ?int $branchOfficeId): void
+    public function assertNoPendingInsuranceReceivables(Carbon|string $period, int|array|null $branchOfficeIds): void
     {
         $periodEnd = CkpnWorkpaper::normalizePeriod($period)->endOfDay();
-        $count = $this->pendingInsuranceReceivablesQuery($periodEnd, $branchOfficeId)->count();
+        $count = $this->pendingInsuranceReceivablesQuery($periodEnd, $branchOfficeIds)->count();
 
         if ($count > 0) {
             throw ValidationException::withMessages([
@@ -111,13 +111,13 @@ class CkpnWorkpaperReadinessValidator
         }
     }
 
-    public function assertNoPendingClaimStatusUpdates(Carbon|string $period, ?int $branchOfficeId): void
+    public function assertNoPendingClaimStatusUpdates(Carbon|string $period, int|array|null $branchOfficeIds): void
     {
         $periodEnd = CkpnWorkpaper::normalizePeriod($period)->endOfDay();
-        $requests = $this->pendingClaimStatusUpdatesQuery($periodEnd, $branchOfficeId)
+        $requests = $this->pendingClaimStatusUpdatesQuery($periodEnd, $branchOfficeIds)
             ->limit(10)
             ->get(['id', 'status']);
-        $count = $this->pendingClaimStatusUpdatesQuery($periodEnd, $branchOfficeId)->count();
+        $count = $this->pendingClaimStatusUpdatesQuery($periodEnd, $branchOfficeIds)->count();
 
         if ($count === 0) {
             return;
@@ -132,17 +132,17 @@ class CkpnWorkpaperReadinessValidator
         ]);
     }
 
-    public function pendingInsuranceReceivablesCount(Carbon|string $period, ?int $branchOfficeId): int
+    public function pendingInsuranceReceivablesCount(Carbon|string $period, int|array|null $branchOfficeIds): int
     {
         $periodEnd = CkpnWorkpaper::normalizePeriod($period)->endOfDay();
 
-        return $this->pendingInsuranceReceivablesQuery($periodEnd, $branchOfficeId)->count();
+        return $this->pendingInsuranceReceivablesQuery($periodEnd, $branchOfficeIds)->count();
     }
 
-    private function pendingInsuranceReceivablesQuery(Carbon $periodEnd, ?int $branchOfficeId): Builder
+    private function pendingInsuranceReceivablesQuery(Carbon $periodEnd, int|array|null $branchOfficeIds): Builder
     {
         return InsuranceReceivable::query()
-            ->when($branchOfficeId !== null, fn (Builder $query) => $query->where('branch_office_id', $branchOfficeId))
+            ->when($branchOfficeIds !== null, fn (Builder $query) => $query->whereIn('branch_office_id', (array) $branchOfficeIds))
             ->whereNotIn('workflow_status', [
                 InsuranceReceivable::WORKFLOW_STATUS_REJECTED,
                 InsuranceReceivable::WORKFLOW_STATUS_CANCELLED,
@@ -155,18 +155,20 @@ class CkpnWorkpaperReadinessValidator
             });
     }
 
-    private function pendingClaimStatusUpdatesQuery(Carbon $periodEnd, ?int $branchOfficeId): Builder
+    private function pendingClaimStatusUpdatesQuery(Carbon $periodEnd, int|array|null $branchOfficeIds): Builder
     {
         return ClaimStatusChangeRequest::query()
             ->whereIn('status', self::pendingClaimStatusChangeStatuses())
-            ->whereHas('insuranceReceivable', function (Builder $query) use ($periodEnd, $branchOfficeId): void {
+            ->whereHas('insuranceReceivable', function (Builder $query) use ($periodEnd, $branchOfficeIds): void {
                 $query
-                    ->when($branchOfficeId !== null, fn (Builder $query) => $query->where('branch_office_id', $branchOfficeId))
+                    ->when($branchOfficeIds !== null, fn (Builder $query) => $query->whereIn('branch_office_id', (array) $branchOfficeIds))
                     ->whereNotIn('workflow_status', [
                         InsuranceReceivable::WORKFLOW_STATUS_REJECTED,
                         InsuranceReceivable::WORKFLOW_STATUS_CANCELLED,
                     ])
-                    ->whereRaw('COALESCE(receivable_formation_date, date_of_death, created_at) <= ?', [$periodEnd->toDateTimeString()]);
+                    ->whereRaw('COALESCE(receivable_formation_date, date_of_death, created_at) <= ?', [$periodEnd->toDateTimeString()])
+                    // A receivable with nothing left at the cutoff is not in the workpaper, so its status cannot change it.
+                    ->whereRaw(InsuranceReceivable::remainingAtCutoffSql().' > 0', [$periodEnd->toDateString()]);
             });
     }
 }

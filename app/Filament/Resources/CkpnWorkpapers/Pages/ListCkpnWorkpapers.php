@@ -5,6 +5,7 @@ namespace App\Filament\Resources\CkpnWorkpapers\Pages;
 use App\Actions\Ckpn\CreateAllBranchCkpnWorkpapersAction;
 use App\Actions\Ckpn\ExportCkpnNominativeAction;
 use App\Filament\Resources\CkpnWorkpapers\CkpnWorkpaperResource;
+use App\Models\BranchOffice;
 use App\Models\CkpnWorkpaper;
 use App\Models\User;
 use Filament\Actions\Action;
@@ -31,11 +32,13 @@ class ListCkpnWorkpapers extends ListRecords
     private function createAllBranchWorkpapersAction(): Action
     {
         return Action::make('createAllBranchWorkpapers')
-            ->label('Create All Branch Workpapers')
+            ->label('Create CKPN Workpapers')
             ->form([
                 DatePicker::make('period')
                     ->label('Tanggal Cutoff')
                     ->required(),
+                $this->branchSelect()
+                    ->helperText('Leave empty for all active branches.'),
             ])
             ->visible(fn (): bool => auth()->user()?->can('create', CkpnWorkpaper::class) ?? false)
             ->action(function (array $data): void {
@@ -69,12 +72,14 @@ class ListCkpnWorkpapers extends ListRecords
             ->label('Download Nominatif CKPN')
             ->icon(Heroicon::OutlinedArrowDownTray)
             ->color('gray')
-            ->modalDescription('One XLSX for every branch at the selected cutoff date, for the manual CKPN journal in core.')
+            ->modalDescription('One XLSX for the selected branches at the cutoff date, for the manual CKPN journal in core.')
             ->form([
                 Select::make('period')
                     ->label('Tanggal Cutoff')
                     ->options(fn (): array => ExportCkpnNominativeAction::periodOptions())
                     ->required(),
+                $this->branchSelect()
+                    ->helperText('Leave empty for all branches.'),
             ])
             ->modalSubmitActionLabel('Download')
             ->visible(fn (): bool => ($user = auth()->user()) instanceof User && ExportCkpnNominativeAction::canExport($user))
@@ -86,7 +91,7 @@ class ListCkpnWorkpapers extends ListRecords
                 }
 
                 try {
-                    return app(ExportCkpnNominativeAction::class)->handle($data['period'], $user);
+                    return app(ExportCkpnNominativeAction::class)->handle($data['period'], $user, $data['branch_office_ids'] ?? []);
                 } catch (ValidationException $exception) {
                     Notification::make()
                         ->danger()
@@ -98,6 +103,21 @@ class ListCkpnWorkpapers extends ListRecords
 
                 return null;
             });
+    }
+
+    private function branchSelect(): Select
+    {
+        return Select::make('branch_office_ids')
+            ->label('Kantor Cabang')
+            ->multiple()
+            ->searchable()
+            ->options(fn (): array => BranchOffice::query()
+                ->where('is_active', true)
+                ->where('branch_code', '!=', '000')
+                ->orderBy('branch_code')
+                ->get()
+                ->mapWithKeys(fn (BranchOffice $branch): array => [$branch->id => "{$branch->branch_code} - {$branch->branch_name}"])
+                ->all());
     }
 
     private function validationMessage(ValidationException $exception): string

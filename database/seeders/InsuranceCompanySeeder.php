@@ -30,15 +30,23 @@ class InsuranceCompanySeeder extends Seeder
         ];
 
         foreach ($companies as $company) {
-            InsuranceCompany::query()->updateOrCreate(
-                ['name' => $company['name']],
-                [
-                    ...$company,
-                    'code' => $company['code'] ?? null,
-                    'sla_description' => null,
-                    'is_active' => true,
-                ],
-            );
+            $insuranceCompany = InsuranceCompany::query()->firstOrNew(['name' => $company['name']]);
+            $weight = $company['ckpn_weight'];
+            unset($company['ckpn_weight']);
+
+            $insuranceCompany->fill([
+                ...$company,
+                'code' => $company['code'] ?? null,
+                'sla_description' => null,
+                'is_active' => true,
+            ]);
+
+            // The weight is a governed CKPN parameter: seed it once, never reset an admin's change.
+            if (! $insuranceCompany->exists) {
+                $insuranceCompany->ckpn_weight = $weight;
+            }
+
+            $insuranceCompany->save();
         }
     }
 }

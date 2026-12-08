@@ -2,10 +2,13 @@
 
 namespace App\Models;
 
+use App\Observers\CkpnParameterChangeObserver;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Model;
 
-#[Fillable(['name', 'min_days', 'max_days', 'ckpn_weight', 'is_active'])]
+#[Fillable(['name', 'min_months', 'max_months', 'ckpn_weight', 'is_active'])]
+#[ObservedBy([CkpnParameterChangeObserver::class])]
 class CkpnAgeBucket extends Model
 {
     /**
@@ -16,8 +19,8 @@ class CkpnAgeBucket extends Model
     protected function casts(): array
     {
         return [
-            'min_days' => 'integer',
-            'max_days' => 'integer',
+            'min_months' => 'integer',
+            'max_months' => 'integer',
             'ckpn_weight' => 'decimal:4',
             'is_active' => 'boolean',
         ];

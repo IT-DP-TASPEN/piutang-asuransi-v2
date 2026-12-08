@@ -20,13 +20,13 @@ class CkpnAgeBucketForm
                         TextInput::make('name')
                             ->required()
                             ->maxLength(255),
-                        TextInput::make('min_days')
-                            ->label('Min days')
+                        TextInput::make('min_months')
+                            ->label('Min months')
                             ->numeric()
                             ->integer()
                             ->minValue(0),
-                        TextInput::make('max_days')
-                            ->label('Max days')
+                        TextInput::make('max_months')
+                            ->label('Max months')
                             ->numeric()
                             ->integer()
                             ->minValue(0),

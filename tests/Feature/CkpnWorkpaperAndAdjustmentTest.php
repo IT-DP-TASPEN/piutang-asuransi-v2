@@ -82,26 +82,24 @@ class CkpnWorkpaperAndAdjustmentTest extends TestCase
 
         $this->assertSame(CkpnWorkpaper::STATUS_GENERATED, $workpaper->status);
         $this->assertSame('10000.00', $workpaper->total_receivable_amount);
-        $this->assertSame('101.67', $workpaper->total_calculated_ckpn_amount);
+        $this->assertSame('310.00', $workpaper->total_calculated_ckpn_amount);
         $this->assertSame('0.00', $workpaper->total_adjustment_delta);
-        $this->assertSame('101.67', $workpaper->total_effective_ckpn_amount);
-        $this->assertSame('101.67', $workpaper->total_ckpn_amount);
+        $this->assertSame('310.00', $workpaper->total_effective_ckpn_amount);
+        $this->assertSame('310.00', $workpaper->total_ckpn_amount);
         $this->assertSame(InsuranceReceivable::ORIGIN_TYPE_WORKFLOW, $item->origin_type);
         $this->assertSame($receivable->id, $item->insurance_receivable_id);
         $this->assertSame('Snapshot Customer', $item->customer_name);
         $this->assertSame('TEST SNAPSHOT', $item->insurance_company_name);
         $this->assertSame(ClaimStatus::ON_PROCESS_CODE, $item->claim_status_code);
         $this->assertSame(ClaimStatus::LABELS[ClaimStatus::ON_PROCESS_CODE], $item->claim_status_name);
-        $this->assertSame('ON PROSES', $item->claim_status_keterangan);
         $this->assertSame('10000.00', $item->receivable_amount);
         $this->assertSame('10000.00', $item->remaining_receivable_amount);
         $this->assertSame('0.0000', $item->claim_status_weight);
-        $this->assertSame('1.0167', $item->calculated_ckpn_rate);
-        $this->assertSame('101.67', $item->calculated_ckpn_amount);
-        $this->assertSame('1.0167', $item->effective_ckpn_rate);
-        $this->assertSame('101.67', $item->effective_ckpn_amount);
+        $this->assertSame('3.1000', $item->calculated_ckpn_rate);
+        $this->assertSame('310.00', $item->calculated_ckpn_amount);
+        $this->assertSame('3.1000', $item->effective_ckpn_rate);
+        $this->assertSame('310.00', $item->effective_ckpn_amount);
         $this->assertSame('TEST SNAPSHOT', $item->snapshot['insurance_company']['name']);
-        $this->assertSame('ON PROSES', $item->snapshot['claim_status']['keterangan']);
         $this->assertSame('0.0000', $item->snapshot['claim_status']['factor']);
     }
 
@@ -130,8 +128,8 @@ class CkpnWorkpaperAndAdjustmentTest extends TestCase
         $this->assertSame('IMMUTABLE', $item->insurance_company_name);
         $this->assertSame('3.0000', $item->insurance_company_weight);
         $this->assertSame('IMMUTABLE', $item->snapshot['insurance_company']['name']);
-        $this->assertSame('1.0167', $item->calculated_ckpn_rate);
-        $this->assertSame('1.0167', $item->effective_ckpn_rate);
+        $this->assertSame('3.1000', $item->calculated_ckpn_rate);
+        $this->assertSame('3.1000', $item->effective_ckpn_rate);
     }
 
     public function test_branch_workpaper_only_includes_matching_branch_and_central_includes_all(): void
@@ -157,7 +155,7 @@ class CkpnWorkpaperAndAdjustmentTest extends TestCase
         $this->seedDependencies();
         $branch = BranchOffice::query()->where('branch_code', '001')->firstOrFail();
         $older = $this->receivable($branch, [
-            'receivable_formation_date' => '2026-05-20',
+            'receivable_formation_date' => '2026-04-16',
             'receivable_amount' => '10000.00',
         ]);
         $onCutoff = $this->receivable($branch, [
@@ -178,8 +176,9 @@ class CkpnWorkpaperAndAdjustmentTest extends TestCase
 
         $this->assertSame([$older->id, $onCutoff->id], $items->pluck('insurance_receivable_id')->all());
         $this->assertFalse($items->contains('insurance_receivable_id', $afterCutoff->id));
-        $this->assertSame(26, $items->firstWhere('insurance_receivable_id', $older->id)->age_days);
-        $this->assertSame(0, $items->firstWhere('insurance_receivable_id', $onCutoff->id)->age_days);
+        // 16 April to 15 June is one whole month (not yet two).
+        $this->assertSame(1, $items->firstWhere('insurance_receivable_id', $older->id)->age_months);
+        $this->assertSame(0, $items->firstWhere('insurance_receivable_id', $onCutoff->id)->age_months);
     }
 
     public function test_workpaper_generation_uses_legacy_remaining_amount_as_of_the_cutoff(): void
@@ -210,32 +209,26 @@ class CkpnWorkpaperAndAdjustmentTest extends TestCase
         $this->assertSame('7000.00', $workpaper->total_receivable_amount);
     }
 
-    public function test_workpaper_generation_keeps_legacy_paid_off_in_the_cutoff_month_only(): void
+    public function test_workpaper_generation_excludes_receivables_paid_off_on_or_before_the_cutoff(): void
     {
         $this->seedDependencies();
         $branch = BranchOffice::query()->where('branch_code', '001')->firstOrFail();
-        $legacy = $this->legacyReceivable($branch, [
-            'receivable_amount' => '10000.00',
-            'remaining_receivable_amount' => '10000.00',
-            'receivable_formation_date' => '2026-01-01',
-        ]);
         $maker = $this->userWithRole('accounting_maker', '000');
+        $paidOnCutoff = $this->legacyReceivable($branch, ['receivable_amount' => '10000.00', 'remaining_receivable_amount' => '10000.00', 'receivable_formation_date' => '2026-01-01']);
+        $paidBefore = $this->legacyReceivable($branch, ['receivable_amount' => '500.00', 'remaining_receivable_amount' => '500.00', 'receivable_formation_date' => '2026-01-01']);
+        $paidAfter = $this->legacyReceivable($branch, ['receivable_amount' => '800.00', 'remaining_receivable_amount' => '800.00', 'receivable_formation_date' => '2026-01-01']);
 
-        $this->recordSuccessfulPayment($legacy, $maker, '10000.00', '2026-06-30');
+        $this->recordSuccessfulPayment($paidOnCutoff, $maker, '10000.00', '2026-06-30');
+        $this->recordSuccessfulPayment($paidBefore, $maker, '500.00', '2026-06-02');
+        $this->recordSuccessfulPayment($paidAfter, $maker, '800.00', '2026-07-01');
 
-        // Owner decision D1: paid off during June, so the June Nominatif still shows it with zero remaining and CKPN.
+        // Manual Book 7.2 (reverses owner decision D1): Lunas at the valuation date has no balance and is not computed.
         $june = app(GenerateMonthlyCkpnWorkpaperAction::class)->handle(CkpnWorkpaper::query()->create(['period' => '2026-06-30', 'branch_office_id' => $branch->id]));
-        $this->assertSame('0.00', $june->items()->sole()->remaining_receivable_amount);
-        $this->assertSame('0.00', $june->total_receivable_amount);
-        $this->assertSame('0.00', $june->total_effective_ckpn_amount);
+        $item = $june->items()->sole();
 
-        $july = app(GenerateMonthlyCkpnWorkpaperAction::class)->handle(CkpnWorkpaper::query()->create(['period' => '2026-07-31', 'branch_office_id' => $branch->id]));
-        $this->assertSame(0, $july->items()->count());
-
-        $paidOnFirst = $this->legacyReceivable($branch, ['receivable_amount' => '500.00', 'remaining_receivable_amount' => '500.00', 'receivable_formation_date' => '2026-01-01']);
-        $this->recordSuccessfulPayment($paidOnFirst, $maker, '500.00', '2026-08-01');
-        $august = app(GenerateMonthlyCkpnWorkpaperAction::class)->handle(CkpnWorkpaper::query()->create(['period' => '2026-08-15', 'branch_office_id' => $branch->id]));
-        $this->assertSame([$paidOnFirst->id], $august->items()->pluck('insurance_receivable_id')->all());
+        $this->assertSame($paidAfter->id, $item->insurance_receivable_id);
+        $this->assertSame('800.00', $item->remaining_receivable_amount);
+        $this->assertSame('800.00', $june->total_receivable_amount);
     }
 
     public function test_workpaper_generation_adds_back_insurance_payments_after_the_cutoff(): void
@@ -698,21 +691,21 @@ class CkpnWorkpaperAndAdjustmentTest extends TestCase
 
         $this->assertSame(CkpnAdjustment::STATUS_SUBMITTED, $adjustment->status);
         $this->assertSame(ApprovalRequest::WORKFLOW_CKPN_ADJUSTMENT, ApprovalRequest::query()->sole()->workflow_code);
-        $this->assertSame('1.67', $item->refresh()->effective_ckpn_amount);
+        $this->assertSame('10.00', $item->refresh()->effective_ckpn_amount);
 
         $adjustment = app(ApproveCkpnAdjustmentAction::class)->handle($adjustment, $approver);
         $item = $item->refresh();
         $workpaper = $workpaper->refresh();
 
         $this->assertSame(CkpnAdjustment::STATUS_APPROVED, $adjustment->status);
-        $this->assertSame('0.0167', $item->calculated_ckpn_rate);
-        $this->assertSame('1.67', $item->calculated_ckpn_amount);
+        $this->assertSame('0.1000', $item->calculated_ckpn_rate);
+        $this->assertSame('10.00', $item->calculated_ckpn_amount);
         $this->assertSame('2.0000', $item->effective_ckpn_rate);
         $this->assertSame('200.00', $item->effective_ckpn_amount);
         $this->assertSame('2.0000', $adjustment->approved_adjusted_ckpn_rate);
         $this->assertSame('200.00', $adjustment->approved_adjusted_ckpn_amount);
-        $this->assertSame('1.67', $workpaper->total_calculated_ckpn_amount);
-        $this->assertSame('198.33', $workpaper->total_adjustment_delta);
+        $this->assertSame('10.00', $workpaper->total_calculated_ckpn_amount);
+        $this->assertSame('190.00', $workpaper->total_adjustment_delta);
         $this->assertSame('200.00', $workpaper->total_effective_ckpn_amount);
         $this->assertSame('200.00', $workpaper->total_ckpn_amount);
 
@@ -750,8 +743,8 @@ class CkpnWorkpaperAndAdjustmentTest extends TestCase
         $adjustment = app(SubmitCkpnAdjustmentAction::class)->handle($adjustment, $maker);
         app(RejectCkpnAdjustmentAction::class)->handle($adjustment, $approver, 'No');
 
-        $this->assertSame('1.67', $item->refresh()->effective_ckpn_amount);
-        $this->assertSame('1.67', $workpaper->refresh()->total_effective_ckpn_amount);
+        $this->assertSame('10.00', $item->refresh()->effective_ckpn_amount);
+        $this->assertSame('10.00', $workpaper->refresh()->total_effective_ckpn_amount);
     }
 
     public function test_create_workpapers_preserves_cutoff_date_allows_same_month_and_prevents_duplicate_cutoff(): void

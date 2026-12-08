@@ -2,7 +2,9 @@
 
 namespace App\Models;
 
+use App\Observers\CkpnParameterChangeObserver;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
@@ -17,6 +19,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'sla_description',
     'is_active',
 ])]
+#[ObservedBy([CkpnParameterChangeObserver::class])]
 class InsuranceCompany extends Model
 {
     public const CLAIM_TYPE_AJK = 'ajk';

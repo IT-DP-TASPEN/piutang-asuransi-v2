@@ -143,30 +143,30 @@ class ReceivableDashboard
     }
 
     /**
-     * Outstanding split by the configured CKPN age buckets (days since formation date, as of today).
+     * Outstanding split by the configured CKPN age buckets (whole months since formation date, as of today).
      *
      * @return list<array{label: string, amount: float, count: int}>
      */
     public static function aging(): array
     {
-        $buckets = CkpnAgeBucket::query()->where('is_active', true)->orderBy('min_days')->get();
+        $buckets = CkpnAgeBucket::query()->where('is_active', true)->orderBy('min_months')->get();
         $query = self::receivables()->where('remaining_receivable_amount', '>', 0)->toBase();
         $today = today();
 
         foreach ($buckets as $i => $bucket) {
-            // age in [min, max] ⇔ formation date in [today − max, today − min]. Compared as
-            // "< next day" so it also matches dates stored with a time part.
+            // age in [min, max] months ⇔ formation date in (today − (max + 1) months, today − min months].
+            // Compared as "< next day" so it also matches dates stored with a time part.
             $conditions = ['receivable_formation_date is not null'];
             $bindings = [];
 
-            if ($bucket->min_days !== null) {
+            if ($bucket->min_months !== null) {
                 $conditions[] = 'receivable_formation_date < ?';
-                $bindings[] = $today->copy()->subDays($bucket->min_days - 1)->toDateString();
+                $bindings[] = $today->copy()->subMonthsNoOverflow($bucket->min_months)->addDay()->toDateString();
             }
 
-            if ($bucket->max_days !== null) {
+            if ($bucket->max_months !== null) {
                 $conditions[] = 'receivable_formation_date >= ?';
-                $bindings[] = $today->copy()->subDays($bucket->max_days)->toDateString();
+                $bindings[] = $today->copy()->subMonthsNoOverflow($bucket->max_months + 1)->addDay()->toDateString();
             }
 
             $when = implode(' and ', $conditions);

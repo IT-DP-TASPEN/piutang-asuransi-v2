@@ -16,6 +16,7 @@ use App\Models\User;
 use Database\Seeders\BranchOfficeSeeder;
 use Database\Seeders\RolePermissionSeeder;
 use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\Select;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
@@ -70,7 +71,7 @@ class CkpnWorkpaperFilamentUxTest extends TestCase
             ->assertSee('Tanggal Cutoff');
     }
 
-    public function test_list_page_bulk_create_action_is_visible_to_authorized_user_with_cutoff_only_form(): void
+    public function test_list_page_create_action_is_visible_to_authorized_user_with_cutoff_and_branch_form(): void
     {
         $this->seedDependencies();
         $maker = $this->userWithRole('accounting_maker', '000');
@@ -78,10 +79,10 @@ class CkpnWorkpaperFilamentUxTest extends TestCase
         Livewire::actingAs($maker)
             ->test(ListCkpnWorkpapers::class)
             ->assertActionVisible('createAllBranchWorkpapers')
-            ->assertActionHasLabel('createAllBranchWorkpapers', 'Create All Branch Workpapers')
+            ->assertActionHasLabel('createAllBranchWorkpapers', 'Create CKPN Workpapers')
             ->mountAction('createAllBranchWorkpapers')
             ->assertFormFieldExists('period', null, fn (DatePicker $field): bool => $field->getLabel() === 'Tanggal Cutoff')
-            ->assertFormFieldDoesNotExist('branch_office_id');
+            ->assertFormFieldExists('branch_office_ids', null, fn (Select $field): bool => $field->isMultiple());
     }
 
     public function test_list_page_bulk_create_action_is_hidden_from_unauthorized_user(): void
@@ -387,10 +388,9 @@ class CkpnWorkpaperFilamentUxTest extends TestCase
             'origin_type' => InsuranceReceivable::ORIGIN_TYPE_WORKFLOW,
             'claim_status_code' => 'on_process',
             'claim_status_name' => 'ON PROSES',
-            'claim_status_keterangan' => 'ON PROSES',
             'receivable_amount' => '1000.00',
             'remaining_receivable_amount' => '1000.00',
-            'age_days' => 30,
+            'age_months' => 1,
             'insurance_company_weight' => '0.0000',
             'age_weight' => '0.0000',
             'claim_status_weight' => '0.0000',

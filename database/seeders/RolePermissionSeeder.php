@@ -43,6 +43,7 @@ class RolePermissionSeeder extends Seeder
             'ClaimStatus',
             'CkpnAgeBucket',
             'CkpnCalculationRule',
+            'CkpnParameterChange',
             'ApprovalRequest',
             'ApprovalStep',
             'ApprovalLog',
@@ -68,6 +69,8 @@ class RolePermissionSeeder extends Seeder
             ->flatMap(function (string $subject) use ($actions): array {
                 $subjectActions = match ($subject) {
                     'ReceivablePayment' => ['ViewAny', 'View', 'Create'],
+                    // Written by the observer only.
+                    'CkpnParameterChange' => ['ViewAny', 'View'],
                     // Closed through Cancel only, so the audit trail stays (#12).
                     'InsuranceReceivable', 'ClaimStatusChangeRequest' => array_values(array_diff($actions, self::DELETE_ACTIONS)),
                     default => $actions,
@@ -259,11 +262,13 @@ class RolePermissionSeeder extends Seeder
             'ReturnApproval:InsuranceReceivable',
         ]);
 
-        $roles->get('accounting_maker')->givePermissionTo(['ViewAny:GlToGlTransaction', 'View:GlToGlTransaction']);
+        $roles->get('accounting_maker')->givePermissionTo(['ViewAny:GlToGlTransaction', 'View:GlToGlTransaction', 'ViewAny:CkpnParameterChange', 'View:CkpnParameterChange']);
 
         $roles->get('accounting_approver')->givePermissionTo([
             'ViewAny:GlToGlTransaction',
             'View:GlToGlTransaction',
+            'ViewAny:CkpnParameterChange',
+            'View:CkpnParameterChange',
             'Approve:CkpnWorkpaper',
             'Reject:CkpnWorkpaper',
             'Return:CkpnWorkpaper',

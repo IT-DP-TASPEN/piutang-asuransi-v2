@@ -2,6 +2,7 @@
 
 namespace App\Actions\Ckpn;
 
+use App\Models\BranchOffice;
 use App\Models\CkpnAdjustment;
 use App\Models\CkpnWorkpaper;
 use App\Models\CkpnWorkpaperItem;
@@ -24,7 +25,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * CKPN is journaled manually in core (the API cannot backdate), so the system only hands
- * accounting one nominative XLSX per cutoff date covering every branch.
+ * accounting one nominative XLSX per cutoff date for the selected branches (Manual Book 7.5).
  */
 class ExportCkpnNominativeAction
 {
@@ -64,7 +65,10 @@ class ExportCkpnNominativeAction
             ->all();
     }
 
-    public function handle(string $period, User $user): StreamedResponse
+    /**
+     * @param  array<int|string>  $branchOfficeIds  empty means every branch
+     */
+    public function handle(string $period, User $user, array $branchOfficeIds = []): StreamedResponse
     {
         if (! self::canExport($user)) {
             throw ValidationException::withMessages([
@@ -73,24 +77,33 @@ class ExportCkpnNominativeAction
         }
 
         $period = CkpnWorkpaper::normalizePeriod($period)->toDateString();
-        $workpapers = $this->workpapers($period);
+        $branchOfficeIds = array_values(array_filter($branchOfficeIds));
+        $workpapers = $this->workpapers($period, $branchOfficeIds);
         $filename = "nominatif-ckpn-{$period}.xlsx";
+        $headerBlock = [
+            ['Tanggal Valuasi CKPN', $this->dateCell($period)],
+            ['Kantor Cabang', $branchOfficeIds === [] ? 'Semua Cabang' : $this->branchList($workpapers, withNames: true)],
+            ['Dibuat oleh', $user->name],
+            ['Dibuat pada', now()->toDateTimeString()],
+        ];
 
-        return response()->streamDownload(function () use ($workpapers): void {
-            $this->writeXlsx($workpapers, 'php://output');
+        return response()->streamDownload(function () use ($workpapers, $headerBlock): void {
+            $this->writeXlsx($workpapers, $headerBlock, 'php://output');
         }, $filename, [
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         ]);
     }
 
     /**
+     * @param  list<int|string>  $branchOfficeIds
      * @return Collection<int, CkpnWorkpaper>
      */
-    private function workpapers(string $period): Collection
+    private function workpapers(string $period, array $branchOfficeIds): Collection
     {
         $workpapers = CkpnWorkpaper::query()
             ->with('branchOffice')
             ->whereDate('period', $period)
+            ->when($branchOfficeIds !== [], fn ($query) => $query->whereIn('branch_office_id', $branchOfficeIds))
             ->whereNotIn('status', self::IGNORED_STATUSES)
             ->get()
             ->sortBy(fn (CkpnWorkpaper $workpaper): string => (string) $workpaper->branchOffice?->branch_code)
@@ -100,10 +113,25 @@ class ExportCkpnNominativeAction
             $this->fail("No CKPN workpaper exists for cutoff date {$period}.");
         }
 
+        // A branch without a workpaper would silently drop out of the journal.
+        $missing = BranchOffice::query()
+            ->when(
+                $branchOfficeIds !== [],
+                fn ($query) => $query->whereIn('id', $branchOfficeIds),
+                fn ($query) => $query->where('is_active', true)->where('branch_code', '!=', '000'),
+            )
+            ->whereNotIn('id', $workpapers->pluck('branch_office_id')->filter())
+            ->orderBy('branch_code')
+            ->pluck('branch_code');
+
+        if ($missing->isNotEmpty()) {
+            $this->fail("No CKPN workpaper exists for cutoff date {$period} for: {$missing->join(', ')}.");
+        }
+
         $unfinished = $workpapers->reject(fn (CkpnWorkpaper $workpaper): bool => in_array($workpaper->status, self::EXPORTABLE_STATUSES, true));
 
         if ($unfinished->isNotEmpty()) {
-            $this->fail('All CKPN workpapers for this date must be approved first. Not yet approved: '.$this->branchList($unfinished).'.');
+            $this->fail('All selected CKPN workpapers for this date must be approved first. Not yet approved: '.$this->branchList($unfinished).'.');
         }
 
         $pending = $workpapers->filter(fn (CkpnWorkpaper $workpaper): bool => $workpaper->adjustments()
@@ -119,35 +147,64 @@ class ExportCkpnNominativeAction
 
     /**
      * @param  Collection<int, CkpnWorkpaper>  $workpapers
+     * @param  list<array{0: string, 1: mixed}>  $headerBlock
      */
-    private function writeXlsx(Collection $workpapers, string $path): void
+    private function writeXlsx(Collection $workpapers, array $headerBlock, string $path): void
     {
         $options = new Options;
         $options->DEFAULT_COLUMN_WIDTH = 16;
         $options->setColumnWidth(8, 1);
-        $options->setColumnWidth(14, 2, 3, 4);
-        $options->setColumnWidth(24, 5, 6, 7, 8, 11, 21);
-        $options->setColumnWidth(18, 9, 10, 12);
-        $options->setColumnWidth(20, 13, 18, 19, 20);
-        $options->setColumnWidth(16, 14, 15, 16, 17);
+        $options->setColumnWidth(24, 2, 6, 10);
+        $options->setColumnWidth(20, 3, 4, 7, 8, 9, 14, 24);
+        $options->setColumnWidth(18, 15, 16, 21, 22, 23);
 
         $writer = new Writer($options);
         $writer->openToFile($path);
 
         $writer->getCurrentSheet()->setName('Nominatif CKPN');
-        $writer->getCurrentSheet()->setSheetView((new SheetView)->setFreezeRow(2));
+        $bold = (new Style)->setFontBold();
+        $date = (new Style)->setFormat('yyyy-mm-dd');
+
+        foreach ($headerBlock as [$label, $value]) {
+            $writer->addRow(SafeXlsxRow::fromValues([$label, $value], [0 => $bold, 1 => $date]));
+        }
+
+        $writer->addRow(Row::fromValues([]));
+        $writer->getCurrentSheet()->setSheetView((new SheetView)->setFreezeRow(count($headerBlock) + 3));
         $writer->addRow(Row::fromValues($this->headers(), $this->headerStyle()));
 
         $styles = $this->columnStyles();
         $number = 0;
+        $branch = null;
+        $subtotal = $this->emptyTotals();
+        $grandTotal = $this->emptyTotals();
 
         CkpnWorkpaperItem::query()
             ->whereIn('ckpn_workpaper_id', $workpapers->pluck('id'))
             ->orderBy('branch_code')
             ->orderBy('id')
-            ->each(function (CkpnWorkpaperItem $item) use ($writer, $styles, &$number): void {
+            ->each(function (CkpnWorkpaperItem $item) use ($writer, $styles, &$number, &$branch, &$subtotal, &$grandTotal): void {
+                $itemBranch = (string) ($item->branch_code ?? $item->branch_name);
+
+                if ($branch !== null && $itemBranch !== $branch) {
+                    $this->addTotalRow($writer, "Subtotal {$branch}", $subtotal);
+                    $subtotal = $this->emptyTotals();
+                }
+
+                $branch = $itemBranch;
                 $writer->addRow(SafeXlsxRow::fromValues($this->rowValues($item, $number++), $styles));
+
+                foreach (['remaining' => $item->remaining_receivable_amount, 'calculated' => $item->calculated_ckpn_amount, 'effective' => $item->effective_ckpn_amount] as $key => $amount) {
+                    $subtotal[$key] = $subtotal[$key]->plus((string) $amount);
+                    $grandTotal[$key] = $grandTotal[$key]->plus((string) $amount);
+                }
             });
+
+        if ($branch !== null) {
+            $this->addTotalRow($writer, "Subtotal {$branch}", $subtotal);
+        }
+
+        $this->addTotalRow($writer, 'GRAND TOTAL', $grandTotal);
 
         $writer->addNewSheetAndMakeItCurrent()->setName('Ringkasan per Cabang');
         $writer->getCurrentSheet()->setSheetView((new SheetView)->setFreezeRow(2));
@@ -191,6 +248,29 @@ class ExportCkpnNominativeAction
     }
 
     /**
+     * @return array{remaining: BigDecimal, calculated: BigDecimal, effective: BigDecimal}
+     */
+    private function emptyTotals(): array
+    {
+        return ['remaining' => BigDecimal::zero(), 'calculated' => BigDecimal::zero(), 'effective' => BigDecimal::zero()];
+    }
+
+    /**
+     * @param  array{remaining: BigDecimal, calculated: BigDecimal, effective: BigDecimal}  $totals
+     */
+    private function addTotalRow(Writer $writer, string $label, array $totals): void
+    {
+        $values = array_fill(0, count($this->headers()), null);
+        $values[1] = $label;
+        $values[15] = $this->money($totals['remaining']);
+        $values[20] = $this->money($totals['calculated']);
+        $values[22] = $this->money($totals['effective']);
+        $money = (new Style)->setFontBold()->setFormat('#,##0.00');
+
+        $writer->addRow(SafeXlsxRow::fromValues($values, [1 => (new Style)->setFontBold(), 15 => $money, 20 => $money, 22 => $money]));
+    }
+
+    /**
      * Latest earlier approved workpaper of the same branch: the balance the manual journal moves from.
      */
     private function previousWorkpaper(CkpnWorkpaper $workpaper): ?CkpnWorkpaper
@@ -210,27 +290,28 @@ class ExportCkpnNominativeAction
     {
         return [
             'No',
-            'Cabang',
+            'Kantor Cabang',
             'Jenis Piutang / Source',
+            'Nomor Klaim / Registrasi',
             'CIF',
-            'Nama Debitur',
+            'Nama Debitur / Tertanggung',
             'No Rekening Kredit',
             'No Rekening Alternatif',
+            'Nomor Polis / Sertifikat',
             'Perusahaan Asuransi',
             'Tanggal Meninggal',
-            'Tanggal Pembentukan Piutang',
+            'Tanggal Piutang Terbentuk',
+            'Usia Piutang (bulan)',
             'Status Klaim',
-            'Keterangan Status Klaim',
-            'Umur Piutang',
             'Nominal Piutang',
-            'Sisa Piutang',
-            'Faktor Asuransi',
-            'Faktor Umur Piutang',
-            'Faktor Status Klaim Digunakan',
-            'Bobot CKPN',
-            'Calculated CKPN',
+            'Saldo Piutang',
+            'Bobot SLA %',
+            'Bobot Status Klaim %',
+            'Bobot Usia Piutang %',
+            'Persentase CKPN %',
+            'Nilai CKPN',
             'Adjustment Delta',
-            'Effective CKPN',
+            'CKPN Efektif',
             'Catatan Adjustment',
         ];
     }
@@ -262,21 +343,23 @@ class ExportCkpnNominativeAction
             $index + 1,
             $item->branch_code ?? $item->branch_name,
             $snapshot['source'] ?? $item->source_label,
+            // Claim and policy numbers arrive in Phase 4; until then the snapshot has none.
+            $this->filledString($snapshot['claim_number'] ?? null) ?? '-',
             $item->cif_no,
             $item->customer_name,
             $item->loan_account_number,
             $this->alternateAccountNumber($snapshot),
+            $this->filledString($snapshot['policy_number'] ?? null) ?? '-',
             $item->insurance_company_name,
             $this->dateCell($snapshot['date_of_death'] ?? null),
             $this->dateCell($item->receivable_formation_date),
+            $item->age_months,
             $item->claim_status_name,
-            $item->claim_status_keterangan,
-            $item->age_days,
             $this->decimalCell($item->receivable_amount),
             $this->decimalCell($item->remaining_receivable_amount),
             $this->percentCell($item->insurance_company_weight),
-            $this->percentCell($item->age_weight),
             $this->percentCell($item->claim_status_weight),
+            $this->percentCell($item->age_weight),
             $this->percentCell($item->calculated_ckpn_rate),
             $this->decimalCell($item->calculated_ckpn_amount),
             $this->decimalCell($this->adjustmentDelta($item, $snapshot)),
@@ -361,10 +444,12 @@ class ExportCkpnNominativeAction
     /**
      * @param  Collection<int, CkpnWorkpaper>  $workpapers
      */
-    private function branchList(Collection $workpapers): string
+    private function branchList(Collection $workpapers, bool $withNames = false): string
     {
         return $workpapers
-            ->map(fn (CkpnWorkpaper $workpaper): string => $workpaper->branchOffice?->branch_code ?? CkpnWorkpaper::BRANCH_SCOPE_CENTRAL)
+            ->map(fn (CkpnWorkpaper $workpaper): string => $withNames && $workpaper->branchOffice
+                ? "{$workpaper->branchOffice->branch_code} - {$workpaper->branchOffice->branch_name}"
+                : $workpaper->branchOffice?->branch_code ?? CkpnWorkpaper::BRANCH_SCOPE_CENTRAL)
             ->join(', ');
     }
 
@@ -391,16 +476,17 @@ class ExportCkpnNominativeAction
         $percent = (new Style)->setFormat('0.0000%');
 
         return [
-            8 => $date,
-            9 => $date,
-            12 => $money,
-            13 => $percent,
-            14 => $percent,
-            15 => $percent,
+            10 => $date,
+            11 => $date,
+            14 => $money,
+            15 => $money,
             16 => $percent,
-            17 => $money,
-            18 => $money,
-            19 => $money,
+            17 => $percent,
+            18 => $percent,
+            19 => $percent,
+            20 => $money,
+            21 => $money,
+            22 => $money,
         ];
     }
 }
