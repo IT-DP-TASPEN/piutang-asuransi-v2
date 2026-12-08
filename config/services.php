@@ -44,6 +44,8 @@ return [
         'rate_limit_per_minute' => env('WHATSAPP_RATE_LIMIT_PER_MINUTE', 5),
         'rate_limit_key' => env('WHATSAPP_RATE_LIMIT_KEY', 'global'),
         'timeout' => env('WHATSAPP_API_TIMEOUT', 10),
+        'verify_ssl' => (bool) env('WHATSAPP_API_VERIFY_SSL', true),
+        'token_type' => env('WHATSAPP_API_TOKEN_TYPE', 'Bearer'),
         'otp_ttl_minutes' => env('WHATSAPP_OTP_TTL_MINUTES', 5),
         'otp_rate_limit_max' => env('WHATSAPP_OTP_RATE_LIMIT_MAX', 3),
         'otp_rate_limit_minutes' => env('WHATSAPP_OTP_RATE_LIMIT_MINUTES', 1),

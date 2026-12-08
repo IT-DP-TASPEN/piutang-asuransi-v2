@@ -42,8 +42,12 @@ class WhatsAppNotificationService
         try {
             $request = Http::timeout($timeout)->acceptJson();
 
+            if (! config('services.whatsapp.verify_ssl', true)) {
+                $request = $request->withoutVerifying();
+            }
+
             if ($token) {
-                $request = $request->withToken($token);
+                $request = $request->withToken($token, config('services.whatsapp.token_type', 'Bearer'));
             }
 
             if ($deviceId) {
