@@ -250,6 +250,21 @@ class RolePermissionSeeder extends Seeder
             ...$centralViewPermissions,
             'ApproveApproval:InsuranceReceivable',
             'ReturnApproval:InsuranceReceivable',
+        ]);
+
+        $roles->get('business_approver')->syncPermissions([
+            ...$centralViewPermissions,
+            'ApproveApproval:InsuranceReceivable',
+            'RejectApproval:InsuranceReceivable',
+            'ReturnApproval:InsuranceReceivable',
+        ]);
+
+        // Registration via the cover letter (Manual Book 4.5) and insurer decisions (4.6-4.8): Staf Asuransi records,
+        // Manajer Asuransi approves.
+        $roles->get('insurance_maker')->syncPermissions([
+            ...$centralViewPermissions,
+            'ApproveApproval:InsuranceReceivable',
+            'ReturnApproval:InsuranceReceivable',
             'Create:ClaimStatusChangeRequest',
             'Update:ClaimStatusChangeRequest',
             'Submit:ClaimStatusChangeRequest',
@@ -258,7 +273,7 @@ class RolePermissionSeeder extends Seeder
             'Generate:InsuranceCoverLetter',
         ]);
 
-        $roles->get('business_approver')->syncPermissions([
+        $roles->get('insurance_approver')->syncPermissions([
             ...$centralViewPermissions,
             'ApproveApproval:InsuranceReceivable',
             'RejectApproval:InsuranceReceivable',
@@ -266,19 +281,6 @@ class RolePermissionSeeder extends Seeder
             'Approve:ClaimStatusChangeRequest',
             'Reject:ClaimStatusChangeRequest',
             'Return:ClaimStatusChangeRequest',
-        ]);
-
-        $roles->get('insurance_maker')->syncPermissions([
-            ...$centralViewPermissions,
-            'ApproveApproval:InsuranceReceivable',
-            'ReturnApproval:InsuranceReceivable',
-        ]);
-
-        $roles->get('insurance_approver')->syncPermissions([
-            ...$centralViewPermissions,
-            'ApproveApproval:InsuranceReceivable',
-            'RejectApproval:InsuranceReceivable',
-            'ReturnApproval:InsuranceReceivable',
         ]);
 
         $roles->get('accounting_maker')->givePermissionTo(['ViewAny:GlToGlTransaction', 'View:GlToGlTransaction', 'ViewAny:CkpnParameterChange', 'View:CkpnParameterChange']);

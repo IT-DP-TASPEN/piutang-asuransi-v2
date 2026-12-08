@@ -42,6 +42,10 @@ class InsuranceReceivableForm
                             ->searchable()
                             ->preload()
                             ->required(),
+                        TextInput::make('policy_number')
+                            ->label('Nomor Polis/Sertifikat')
+                            ->required(fn (?InsuranceReceivable $record): bool => $record?->isLegacyOrigin() !== true)
+                            ->maxLength(255),
                         Select::make('claim_status_id')
                             ->label('Claim status')
                             ->relationship('claimStatus', 'name')

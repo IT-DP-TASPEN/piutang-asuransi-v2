@@ -159,6 +159,7 @@ class E2eAuditFindingsReproTest extends TestCase
             'date_of_death' => '2026-11-25',
             'death_document_condition' => InsuranceReceivable::DEATH_DOCUMENT_CONDITION_HOME,
             'insurance_company_id' => InsuranceCompany::query()->where('name', 'TASPEN LIFE')->value('id'),
+            'policy_number' => 'POL-001',
             ...$overrides,
         ];
     }

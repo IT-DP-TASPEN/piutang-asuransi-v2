@@ -63,6 +63,7 @@ class InsuranceReceivableOriginTest extends TestCase
         $request = app(CreateAndSubmitClaimStatusChangeFromReceivableAction::class)->handle($legacy->refresh(), $user, [
             'to_claim_status_id' => $toStatus->id,
             'reason' => 'Claim accepted by insurer.',
+            'decision_date' => '2026-06-01',
         ]);
 
         $this->assertSame($legacy->id, $payment->insurance_receivable_id);

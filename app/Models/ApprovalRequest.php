@@ -50,6 +50,8 @@ class ApprovalRequest extends Model
     /** Runs beside the formation flow on the same receivable; formation lookups must exclude it. */
     public const WORKFLOW_DOCUMENT_COMPLETENESS = 'document_completeness';
 
+    public const WORKFLOW_CLAIM_FOLLOW_UP = 'claim_follow_up';
+
     /**
      * @return MorphTo<Model, $this>
      */

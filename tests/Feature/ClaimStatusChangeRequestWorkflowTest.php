@@ -38,7 +38,7 @@ class ClaimStatusChangeRequestWorkflowTest extends TestCase
     public function test_submitting_claim_status_request_creates_approval_and_does_not_update_receivable_status(): void
     {
         $this->seedDependencies();
-        $maker = $this->userWithRole('business_maker', '000');
+        $maker = $this->userWithRole('insurance_maker', '000');
         $receivable = InsuranceReceivable::factory()->create(['workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED]);
         $originalStatusId = $receivable->claim_status_id;
         $targetStatus = ClaimStatus::query()->where('code', 'approved')->firstOrFail();
@@ -55,7 +55,7 @@ class ClaimStatusChangeRequestWorkflowTest extends TestCase
         $this->assertSame($maker->id, $approvalRequest->submitted_by);
 
         $step = ApprovalStep::query()->sole();
-        $this->assertSame('business_approver', $step->role_name);
+        $this->assertSame('insurance_approver', $step->role_name);
         $this->assertSame(ApprovalStep::STATUS_PENDING, $step->status);
         $this->assertSame('submitted', ApprovalLog::query()->sole()->action);
     }
@@ -63,8 +63,8 @@ class ClaimStatusChangeRequestWorkflowTest extends TestCase
     public function test_approving_claim_status_request_updates_receivable_status(): void
     {
         $this->seedDependencies();
-        $maker = $this->userWithRole('business_maker', '000');
-        $approver = $this->userWithRole('business_approver', '000');
+        $maker = $this->userWithRole('insurance_maker', '000');
+        $approver = $this->userWithRole('insurance_approver', '000');
         $receivable = InsuranceReceivable::factory()->create(['workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED]);
         $targetStatus = ClaimStatus::query()->where('code', ClaimStatus::REJECTED_CODE)->firstOrFail();
         $request = $this->createDraftRequest($receivable, $targetStatus, $maker);
@@ -82,8 +82,8 @@ class ClaimStatusChangeRequestWorkflowTest extends TestCase
     public function test_rejected_claim_status_request_does_not_update_receivable_status(): void
     {
         $this->seedDependencies();
-        $maker = $this->userWithRole('business_maker', '000');
-        $approver = $this->userWithRole('business_approver', '000');
+        $maker = $this->userWithRole('insurance_maker', '000');
+        $approver = $this->userWithRole('insurance_approver', '000');
         $receivable = InsuranceReceivable::factory()->create(['workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED]);
         $originalStatusId = $receivable->claim_status_id;
         $targetStatus = ClaimStatus::query()->where('code', ClaimStatus::REJECTED_CODE)->firstOrFail();
@@ -100,7 +100,7 @@ class ClaimStatusChangeRequestWorkflowTest extends TestCase
     public function test_draft_claim_status_request_can_be_cancelled(): void
     {
         $this->seedDependencies();
-        $maker = $this->userWithRole('business_maker', '000');
+        $maker = $this->userWithRole('insurance_maker', '000');
         $receivable = InsuranceReceivable::factory()->create(['workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED]);
         $targetStatus = ClaimStatus::query()->where('code', ClaimStatus::REJECTED_CODE)->firstOrFail();
         $request = $this->createDraftRequest($receivable, $targetStatus, $maker);
@@ -114,7 +114,7 @@ class ClaimStatusChangeRequestWorkflowTest extends TestCase
     public function test_claim_status_request_rejects_non_decision_target_status(): void
     {
         $this->seedDependencies();
-        $maker = $this->userWithRole('business_maker', '000');
+        $maker = $this->userWithRole('insurance_maker', '000');
         $receivable = InsuranceReceivable::factory()->create();
         $customStatus = ClaimStatus::query()->create([
             'code' => 'custom_phase4_status',
@@ -133,13 +133,14 @@ class ClaimStatusChangeRequestWorkflowTest extends TestCase
     {
         $this->seedDependencies();
         Storage::fake('local');
-        $user = $this->userWithRole('business_maker', '000');
+        $user = $this->userWithRole('insurance_maker', '000');
         $receivable = InsuranceReceivable::factory()->create([
             'loan_account_number' => '3010010000000068',
             'customer_name' => 'Jane Customer',
             'date_of_death' => '2026-01-15',
             'loan_outstanding' => '230929055.00',
             'contract_outstanding_amount' => '225000000.00',
+            'workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED,
         ]);
 
         $letter = app(GenerateInsuranceCoverLetterAction::class)->handle($receivable, $user);
@@ -156,12 +157,13 @@ class ClaimStatusChangeRequestWorkflowTest extends TestCase
     public function test_returned_claim_status_request_can_be_resubmitted_from_the_receivable_page(): void
     {
         $this->seedDependencies();
-        $maker = $this->userWithRole('business_maker', '000');
+        $maker = $this->userWithRole('insurance_maker', '000');
         $receivable = InsuranceReceivable::factory()->create(['workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED]);
         $request = $receivable->claimStatusChangeRequests()->create([
             'from_claim_status_id' => $receivable->claim_status_id,
             'to_claim_status_id' => ClaimStatus::query()->where('code', ClaimStatus::APPROVED_CODE)->value('id'),
             'reason' => 'Revised',
+            'decision_date' => today()->toDateString(),
             'requested_by' => $maker->id,
             'status' => ClaimStatusChangeRequest::STATUS_RETURNED,
         ]);
@@ -195,6 +197,7 @@ class ClaimStatusChangeRequestWorkflowTest extends TestCase
             'insurance_receivable_id' => $receivable->id,
             'to_claim_status_id' => $targetStatus->id,
             'reason' => 'Phase 4 test',
+            'decision_date' => today()->toDateString(),
         ], $maker);
 
         return ClaimStatusChangeRequest::query()->create($data);

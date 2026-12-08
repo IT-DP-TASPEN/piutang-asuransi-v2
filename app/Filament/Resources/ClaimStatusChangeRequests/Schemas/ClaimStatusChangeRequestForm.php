@@ -5,10 +5,12 @@ namespace App\Filament\Resources\ClaimStatusChangeRequests\Schemas;
 use App\Models\ClaimStatus;
 use App\Models\ClaimStatusChangeRequest;
 use App\Models\InsuranceReceivable;
+use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 
@@ -52,7 +54,9 @@ class ClaimStatusChangeRequestForm
                                 ->pluck('name', 'id')
                                 ->all())
                             ->searchable()
+                            ->live()
                             ->required(),
+                        self::decisionDateField(),
                         Select::make('status')
                             ->disabled()
                             ->dehydrated(false)
@@ -69,5 +73,23 @@ class ClaimStatusChangeRequestForm
                             ->columnSpanFull(),
                     ]),
             ]);
+    }
+
+    /**
+     * Tanggal keputusan asuransi: required for Disetujui and Ditolak; the target select must be live().
+     */
+    public static function decisionDateField(): DatePicker
+    {
+        $isDecision = fn (Get $get): bool => in_array(
+            ClaimStatus::query()->whereKey($get('to_claim_status_id'))->value('code'),
+            [ClaimStatus::APPROVED_CODE, ClaimStatus::REJECTED_CODE],
+            true,
+        );
+
+        return DatePicker::make('decision_date')
+            ->label('Tanggal keputusan asuransi')
+            ->maxDate(today())
+            ->visible($isDecision)
+            ->required($isDecision);
     }
 }

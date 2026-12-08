@@ -30,6 +30,8 @@ class CkpnReceivableCandidate
         public readonly ?string $startPeriod = null,
         public readonly ?string $endPeriod = null,
         public readonly ?string $alternateLoanAccountNumber = null,
+        public readonly ?string $claimNumber = null,
+        public readonly ?string $policyNumber = null,
     ) {}
 
     public function sourceLabel(): string

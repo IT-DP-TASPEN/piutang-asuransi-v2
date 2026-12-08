@@ -72,6 +72,8 @@ class CollectCurrentReceivableCandidatesAction
                     startPeriod: $receivable->start_period?->toDateString(),
                     endPeriod: $receivable->end_period?->toDateString(),
                     alternateLoanAccountNumber: $receivable->alt_number,
+                    claimNumber: $receivable->claim_number,
+                    policyNumber: $receivable->policy_number,
                 );
             });
     }

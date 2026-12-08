@@ -132,6 +132,8 @@ class GenerateMonthlyCkpnWorkpaperAction
             'loan_alt_account_number' => $candidate->alternateLoanAccountNumber,
             'alt_number' => $candidate->alternateLoanAccountNumber,
             'customer_name' => $candidate->customerName,
+            'claim_number' => $candidate->claimNumber,
+            'policy_number' => $candidate->policyNumber,
             'date_of_death' => $candidate->dateOfDeath,
             'credit_limit' => $candidate->creditLimit,
             'loan_outstanding' => $candidate->loanOutstanding,

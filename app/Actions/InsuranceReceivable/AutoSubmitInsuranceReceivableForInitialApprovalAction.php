@@ -47,6 +47,12 @@ class AutoSubmitInsuranceReceivableForInitialApprovalAction
                 ]);
             }
 
+            if (blank($insuranceReceivable->policy_number)) {
+                throw ValidationException::withMessages([
+                    'policy_number' => 'Nomor Polis/Sertifikat wajib diisi sebelum klaim diajukan.',
+                ]);
+            }
+
             if ($insuranceReceivable->system_status !== InsuranceReceivable::SYSTEM_STATUS_INQUIRY_COMPLETED) {
                 throw ValidationException::withMessages([
                     'system_status' => 'Loan inquiry must complete before initial formation approval.',

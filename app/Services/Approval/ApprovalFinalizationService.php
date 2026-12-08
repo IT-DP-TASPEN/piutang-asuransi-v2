@@ -3,16 +3,20 @@
 namespace App\Services\Approval;
 
 use App\Actions\CkpnAdjustment\ApplyApprovedCkpnAdjustmentAction;
+use App\Actions\ClaimFollowUp\ClaimFollowUpAction;
 use App\Actions\InsuranceReceivable\QueueEarlyTerminationAction;
 use App\Jobs\RunKolekRpaJob;
 use App\Models\ApprovalRequest;
 use App\Models\CkpnAdjustment;
+use App\Models\ClaimFollowUp;
+use App\Models\ClaimStatus;
 use App\Models\ClaimStatusChangeRequest;
 use App\Models\InsuranceReceivable;
 use App\Models\User;
 use App\Services\InsuranceReceivable\InsuranceReceivableStageLogger;
 use App\Services\InsuranceReceivable\OperRepaymentAccount;
 use App\Services\InsuranceReceivable\ResolveClaimDocumentChecklist;
+use App\Services\Notification\BranchClaimNotifier;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Illuminate\Support\Facades\DB;
@@ -25,6 +29,7 @@ class ApprovalFinalizationService
         private readonly ApplyApprovedCkpnAdjustmentAction $applyApprovedCkpnAdjustmentAction,
         private readonly QueueEarlyTerminationAction $queueEarlyTerminationAction,
         private readonly OperRepaymentAccount $operAccount,
+        private readonly BranchClaimNotifier $branchNotifier,
     ) {}
 
     public function finalize(ApprovalRequest $approvalRequest, User $actor, ?string $notes = null): void
@@ -36,6 +41,7 @@ class ApprovalFinalizationService
             ApprovalRequest::WORKFLOW_CLAIM_STATUS_UPDATE => $this->finalizeClaimStatusUpdate($approvalRequest, $actor, $notes),
             ApprovalRequest::WORKFLOW_CKPN_ADJUSTMENT => $this->finalizeCkpnAdjustment($approvalRequest, $actor),
             ApprovalRequest::WORKFLOW_DOCUMENT_COMPLETENESS => $this->finalizeDocumentCompleteness($approvalRequest, $actor, $notes),
+            ApprovalRequest::WORKFLOW_CLAIM_FOLLOW_UP => $this->finalizeClaimFollowUp($approvalRequest, $actor, $notes),
             default => null,
         };
     }
@@ -203,6 +209,9 @@ class ApprovalFinalizationService
             return;
         }
 
+        // Requests submitted before the decision date existed must not slip through incomplete.
+        ClaimStatusChangeRequest::assertValidDecision($request->to_claim_status_id, $request->decision_date, $request->reason);
+
         $receivable = InsuranceReceivable::query()->whereKey($request->insurance_receivable_id)->lockForUpdate()->firstOrFail();
 
         // The approver judged a change from from_claim_status_id; refuse if another path changed it since.
@@ -230,6 +239,45 @@ class ApprovalFinalizationService
             fromStatus: $fromStatus,
             toStatus: $request->toClaimStatus?->code,
             description: $notes ?: 'Claim status update approved.',
+            actor: $actor,
+            approvalRequest: $approvalRequest,
+        );
+
+        if ($request->toClaimStatus?->code === ClaimStatus::REJECTED_CODE) {
+            $this->branchNotifier->notify(
+                $receivable,
+                'claim_rejected_by_insurer',
+                'Klaim ditolak asuransi',
+                'Klaim '.($receivable->claim_number ?: $receivable->loan_account_number)." atas nama {$receivable->customer_name} ({$receivable->loan_account_number}) ditolak oleh asuransi.\nAlasan: {$request->reason}",
+            );
+        }
+    }
+
+    /**
+     * Manual Book 4.8: Tidak Dilanjutkan closes the claim; Ex-Gratia moves it to Proses Ex-Gratia until the outcome
+     * is recorded. Claim status stays Ditolak either way, so CKPN keeps its 100% weight.
+     */
+    private function finalizeClaimFollowUp(ApprovalRequest $approvalRequest, User $actor, ?string $notes): void
+    {
+        $followUp = $approvalRequest->approvable;
+
+        if (! $followUp instanceof ClaimFollowUp) {
+            return;
+        }
+
+        ClaimFollowUpAction::assertClaimStillRejected($followUp);
+
+        $followUp->forceFill([
+            'status' => ClaimFollowUp::STATUS_APPROVED,
+            'approved_by' => $actor->id,
+            'approved_at' => now(),
+        ])->save();
+
+        $this->stageLogger->log(
+            receivable: $followUp->insuranceReceivable,
+            event: 'claim_follow_up_approved',
+            toStatus: $followUp->decision,
+            description: $notes ?: 'Tindak lanjut klaim ditolak ('.ClaimFollowUp::decisionOptions()[$followUp->decision].') disetujui Manajer Asuransi.',
             actor: $actor,
             approvalRequest: $approvalRequest,
         );

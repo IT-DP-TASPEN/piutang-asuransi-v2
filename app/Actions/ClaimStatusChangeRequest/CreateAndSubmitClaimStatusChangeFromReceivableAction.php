@@ -3,7 +3,6 @@
 namespace App\Actions\ClaimStatusChangeRequest;
 
 use App\Models\ApprovalRequest;
-use App\Models\ClaimStatus;
 use App\Models\ClaimStatusChangeRequest;
 use App\Models\InsuranceReceivable;
 use App\Models\User;
@@ -26,7 +25,7 @@ class CreateAndSubmitClaimStatusChangeFromReceivableAction
     {
         $receivable->assertClaimStatusChangeable($data['to_claim_status_id'] ?? null);
 
-        $this->assertDecisionTarget($data['to_claim_status_id'] ?? null);
+        ClaimStatusChangeRequest::assertValidDecision($data['to_claim_status_id'] ?? null, $data['decision_date'] ?? null, $data['reason'] ?? null);
 
         return DB::transaction(function () use ($receivable, $user, $data): ClaimStatusChangeRequest {
             // Lock the receivable so two makers cannot both pass the single-open-request check.
@@ -48,6 +47,7 @@ class CreateAndSubmitClaimStatusChangeFromReceivableAction
                 'from_claim_status_id' => $receivable->claim_status_id,
                 'to_claim_status_id' => $data['to_claim_status_id'] ?? null,
                 'reason' => $data['reason'] ?? null,
+                'decision_date' => $data['decision_date'] ?? null,
                 'supporting_document_path' => $data['supporting_document_path'] ?? null,
                 'requested_by' => $user->id,
                 'status' => ClaimStatusChangeRequest::STATUS_SUBMITTED,
@@ -72,18 +72,5 @@ class CreateAndSubmitClaimStatusChangeFromReceivableAction
 
             return $request->refresh();
         });
-    }
-
-    private function assertDecisionTarget(mixed $targetStatusId): void
-    {
-        if (! ClaimStatus::query()
-            ->whereKey($targetStatusId)
-            ->where('is_active', true)
-            ->whereIn('code', ClaimStatus::DECISION_CODES)
-            ->exists()) {
-            throw ValidationException::withMessages([
-                'to_claim_status_id' => 'Target claim status must be an active claim decision status.',
-            ]);
-        }
     }
 }

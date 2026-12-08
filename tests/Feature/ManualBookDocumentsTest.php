@@ -322,10 +322,10 @@ class ManualBookDocumentsTest extends TestCase
 
     public function test_follow_up_upload_is_allowed_after_the_cover_letter_and_the_letter_lists_outstanding_documents(): void
     {
-        $receivable = $this->submittedReceivable('HEKSA SOLUTION INSURANCE', ['contract_outstanding_amount' => '1000.00']);
+        $receivable = $this->submittedReceivable('HEKSA SOLUTION INSURANCE', ['contract_outstanding_amount' => '1000.00', 'workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED]);
         $this->upload($receivable, 'insurance_certificate_copy', editable: true);
 
-        $letter = app(GenerateInsuranceCoverLetterAction::class)->handle($receivable->refresh(), $this->user('business_maker', '000'));
+        $letter = app(GenerateInsuranceCoverLetterAction::class)->handle($receivable->refresh(), $this->user('insurance_maker', '000'));
 
         $this->assertStringContainsString('Dokumen yang menyusul:', $letter->rendered_html);
         $this->assertStringContainsString('Formulir Pengajuan Klaim Asuransi', str($letter->rendered_html)->after('Dokumen yang menyusul:')->toString());
@@ -394,7 +394,7 @@ class ManualBookDocumentsTest extends TestCase
 
     public function test_review_d3_optional_documents_never_block_or_appear_as_outstanding(): void
     {
-        $receivable = $this->submittedReceivable('HEKSA SOLUTION INSURANCE', ['contract_outstanding_amount' => '1000.00']);
+        $receivable = $this->submittedReceivable('HEKSA SOLUTION INSURANCE', ['contract_outstanding_amount' => '1000.00', 'workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED]);
         $staff = $this->user('insurance_maker', '000');
         $optional = ClaimDocumentType::create(['code' => 'optional_extra', 'name' => 'Dokumen Opsional Tambahan', 'sort_order' => 999, 'active' => true]);
         ClaimDocumentRequirement::create(['claim_type' => InsuranceCompany::CLAIM_TYPE_AJK, 'claim_document_type_id' => $optional->id, 'is_required' => false, 'is_conditional' => false, 'sort_order' => 999]);
@@ -410,7 +410,7 @@ class ManualBookDocumentsTest extends TestCase
         };
 
         $assertNotBlocking('missing');
-        $letter = app(GenerateInsuranceCoverLetterAction::class)->handle($receivable->refresh(), $this->user('business_maker', '000'));
+        $letter = app(GenerateInsuranceCoverLetterAction::class)->handle($receivable->refresh(), $this->user('insurance_maker', '000'));
         $this->assertStringNotContainsString('Dokumen Opsional Tambahan', $letter->rendered_html);
 
         $document = $this->upload($receivable, 'optional_extra');

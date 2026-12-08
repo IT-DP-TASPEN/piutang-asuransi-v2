@@ -246,6 +246,7 @@ ul.bullets li {
       <p class="date-line">Bekasi, {{ $letterDate }}</p>
       <table class="info-table" aria-label="Informasi surat">
         <tr><td class="label">Nomor</td><td class="colon">:</td><td>@yield('letter-number', $letterNumber)</td></tr>
+        <tr><td class="label">Nomor Klaim</td><td class="colon">:</td><td>{{ $claimNumber ?? '-' }}</td></tr>
         <tr><td class="label">Sifat</td><td class="colon">:</td><td>Penting</td></tr>
         <tr><td class="label">Lampiran</td><td class="colon">:</td><td>1 (satu)&nbsp; Berkas</td></tr>
       </table>

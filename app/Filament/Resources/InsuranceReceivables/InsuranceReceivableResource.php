@@ -6,6 +6,7 @@ use App\Filament\Resources\InsuranceReceivables\Pages\CreateInsuranceReceivable;
 use App\Filament\Resources\InsuranceReceivables\Pages\EditInsuranceReceivable;
 use App\Filament\Resources\InsuranceReceivables\Pages\ListInsuranceReceivables;
 use App\Filament\Resources\InsuranceReceivables\Pages\ViewInsuranceReceivable;
+use App\Filament\Resources\InsuranceReceivables\RelationManagers\ClaimFollowUpsRelationManager;
 use App\Filament\Resources\InsuranceReceivables\RelationManagers\ClaimStatusChangeRequestsRelationManager;
 use App\Filament\Resources\InsuranceReceivables\RelationManagers\DocumentsRelationManager;
 use App\Filament\Resources\InsuranceReceivables\RelationManagers\InsuranceCoverLettersRelationManager;
@@ -84,6 +85,7 @@ class InsuranceReceivableResource extends Resource
             ReceivablePaymentRequestsRelationManager::class,
             DocumentsRelationManager::class,
             ClaimStatusChangeRequestsRelationManager::class,
+            ClaimFollowUpsRelationManager::class,
             InsuranceCoverLettersRelationManager::class,
         ];
     }

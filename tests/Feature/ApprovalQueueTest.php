@@ -261,7 +261,7 @@ class ApprovalQueueTest extends TestCase
             ->assertSchemaComponentStateSet('summary.amount', 'IDR 3.544.791')
             ->assertSchemaComponentStateSet('approval_steps', [[
                 'step' => 'Step 1',
-                'role' => 'Manager Bisnis',
+                'role' => 'Manager Asuransi',
                 'status' => ApprovalStep::STATUS_PENDING,
                 'actor' => null,
                 'at' => null,

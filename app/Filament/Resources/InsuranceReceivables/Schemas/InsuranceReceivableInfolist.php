@@ -38,9 +38,35 @@ class InsuranceReceivableInfolist
                                     ->compact()
                                     ->columns(4)
                                     ->schema([
+                                        TextEntry::make('claim_lifecycle_status')
+                                            ->label('Status klaim')
+                                            ->formatStateUsing(fn (?string $state): string => InsuranceReceivable::claimLifecycleStatusOptions()[$state] ?? (string) $state)
+                                            ->badge()
+                                            ->color(fn (?string $state): string => self::claimLifecycleColor($state)),
                                         TextEntry::make('claimStatus.name')
-                                            ->label('Claim status')
+                                            ->label('Keputusan asuransi')
                                             ->badge(),
+                                        TextEntry::make('receivable_status')
+                                            ->label('Status piutang')
+                                            ->state(fn (InsuranceReceivable $record): string => InsuranceReceivable::receivableStatusOptions()[$record->receivableStatus()])
+                                            ->badge()
+                                            ->color(fn (string $state): string => match ($state) {
+                                                'Lunas' => 'success',
+                                                'Dibayar Sebagian' => 'info',
+                                                'Outstanding' => 'warning',
+                                                default => 'gray',
+                                            }),
+                                        TextEntry::make('payment_tat')
+                                            ->label('TAT pembayaran')
+                                            ->state(fn (InsuranceReceivable $record): ?string => self::paymentTatLabel($record))
+                                            ->badge()
+                                            ->color(fn (?string $state): string => match (true) {
+                                                str_starts_with((string) $state, 'Lewat') => 'danger',
+                                                str_starts_with((string) $state, 'Mendekati') => 'warning',
+                                                str_starts_with((string) $state, 'Dalam') => 'success',
+                                                default => 'gray',
+                                            })
+                                            ->visible(fn (InsuranceReceivable $record): bool => $record->paymentTat() !== null),
                                         TextEntry::make('workflow_status')
                                             ->label('Workflow status')
                                             ->formatStateUsing(fn (?string $state): string => InsuranceReceivable::workflowStatusOptions()[$state] ?? (string) $state)
@@ -112,6 +138,22 @@ class InsuranceReceivableInfolist
                                         TextEntry::make('insuranceCompany.claim_type')
                                             ->label('Claim type')
                                             ->badge(),
+                                        TextEntry::make('policy_number')
+                                            ->label('Nomor Polis/Sertifikat')
+                                            ->copyable()
+                                            ->placeholder('-'),
+                                        TextEntry::make('claim_number')
+                                            ->label('Nomor klaim')
+                                            ->copyable()
+                                            ->placeholder('Belum terdaftar'),
+                                        TextEntry::make('registered_at')
+                                            ->label('Tanggal registrasi')
+                                            ->date()
+                                            ->placeholder('-'),
+                                        TextEntry::make('sent_to_insurer_at')
+                                            ->label('Dikirim ke asuransi')
+                                            ->date()
+                                            ->placeholder('-'),
                                         TextEntry::make('date_of_death')
                                             ->label('Date of death')
                                             ->date()
@@ -705,5 +747,29 @@ class InsuranceReceivableInfolist
         return (string) BigDecimal::of((string) $record->loan_outstanding)
             ->minus((string) $record->contract_outstanding_amount)
             ->toScale(2, RoundingMode::HalfUp);
+    }
+
+    public static function claimLifecycleColor(?string $state): string
+    {
+        return match ($state) {
+            InsuranceReceivable::CLAIM_LIFECYCLE_SELESAI, InsuranceReceivable::CLAIM_LIFECYCLE_DISETUJUI => 'success',
+            InsuranceReceivable::CLAIM_LIFECYCLE_DITOLAK, InsuranceReceivable::CLAIM_LIFECYCLE_DIBATALKAN => 'danger',
+            InsuranceReceivable::CLAIM_LIFECYCLE_PROSES_EX_GRATIA, InsuranceReceivable::CLAIM_LIFECYCLE_DOKUMEN_BELUM_LENGKAP => 'warning',
+            InsuranceReceivable::CLAIM_LIFECYCLE_DRAFT => 'gray',
+            default => 'info',
+        };
+    }
+
+    private static function paymentTatLabel(InsuranceReceivable $record): ?string
+    {
+        $tat = $record->paymentTat();
+
+        if ($tat === null) {
+            return null;
+        }
+
+        $label = InsuranceReceivable::paymentTatStatusOptions()[$tat['status']];
+
+        return $tat['due_date'] === null ? $label : $label.' (jatuh tempo '.$tat['due_date']->format('d/m/Y').')';
     }
 }

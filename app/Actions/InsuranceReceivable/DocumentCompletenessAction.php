@@ -89,6 +89,7 @@ class DocumentCompletenessAction
         }
 
         $receivable->forceFill(['documents_completed_at' => null])->saveQuietly();
+        $receivable->refreshClaimLifecycleStatus();
         $this->stageLogger->log(
             receivable: $receivable,
             event: 'document_completeness_reopened',

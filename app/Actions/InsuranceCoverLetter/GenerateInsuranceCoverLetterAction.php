@@ -2,6 +2,7 @@
 
 namespace App\Actions\InsuranceCoverLetter;
 
+use App\Models\BranchOffice;
 use App\Models\InsuranceCompany;
 use App\Models\InsuranceCoverLetter;
 use App\Models\InsuranceCoverLetterSetting;
@@ -9,6 +10,7 @@ use App\Models\InsuranceReceivable;
 use App\Models\User;
 use App\Services\InsuranceCoverLetter\InsuranceCoverLetterPreflight;
 use App\Services\InsuranceCoverLetter\InsuranceCoverLetterRenderer;
+use App\Services\InsuranceReceivable\InsuranceReceivableStageLogger;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -20,6 +22,7 @@ class GenerateInsuranceCoverLetterAction
         private readonly InsuranceCoverLetterPreflight $preflight,
         private readonly InsuranceCoverLetterRenderer $renderer,
         private readonly EnsureInsuranceCoverLetterPdfAction $ensurePdf,
+        private readonly InsuranceReceivableStageLogger $stageLogger,
     ) {}
 
     public function handle(
@@ -53,6 +56,11 @@ class GenerateInsuranceCoverLetterAction
                     ->first();
 
                 if ($existing instanceof InsuranceCoverLetter) {
+                    // A letter made before formation under the old flow was not a registration; reuse registers it.
+                    if ($receivable->isFormed() && ! $receivable->isTerminal()) {
+                        $this->register($receivable, $user);
+                    }
+
                     return $existing;
                 }
 
@@ -62,7 +70,15 @@ class GenerateInsuranceCoverLetterAction
                     ]);
                 }
 
+                // Manual Book 4.5: registration comes after receivable formation.
+                if (! $receivable->isFormed()) {
+                    throw ValidationException::withMessages([
+                        'workflow_status' => 'Surat pengantar klaim baru dapat dibuat setelah piutang terbentuk.',
+                    ]);
+                }
+
                 $preflight = $this->preflight->handle($receivable);
+                $this->register($receivable, $user);
                 $date = $letterDate === null ? now() : Carbon::parse($letterDate);
                 $sequenceBase = InsuranceCoverLetterSetting::sequenceBase();
 
@@ -103,5 +119,31 @@ class GenerateInsuranceCoverLetterAction
         }
 
         return $this->ensurePdf->handle($letter);
+    }
+
+    /**
+     * Registration (Manual Book 4.5) is the first letter: the claim number is assigned once and never changes. The
+     * branch row lock serializes the per-branch, per-year sequence.
+     */
+    private function register(InsuranceReceivable $receivable, User $user): void
+    {
+        if (filled($receivable->claim_number)) {
+            return;
+        }
+
+        BranchOffice::query()->whereKey($receivable->branch_office_id)->lockForUpdate()->first();
+        $registeredAt = now();
+
+        $receivable->forceFill([
+            'claim_number' => InsuranceReceivable::nextClaimNumber($receivable->claimBranchCode(), $registeredAt->year),
+            'registered_at' => $registeredAt,
+        ])->save();
+
+        $this->stageLogger->log(
+            receivable: $receivable,
+            event: 'claim_registered',
+            description: "Klaim terdaftar dengan nomor {$receivable->claim_number}.",
+            actor: $user,
+        );
     }
 }

@@ -50,10 +50,10 @@ class InsuranceCoverLettersRelationManager extends RelationManager
                         // Rejected/cancelled: no new letter, but an existing one can still have its PDF re-rendered.
                         && (! $this->getOwnerRecord()->isTerminal() || $this->getOwnerRecord()->insuranceCoverLetters()->exists())
                         && (auth()->user()?->can('Generate:InsuranceCoverLetter') ?? false))
-                    ->disabled(fn (): bool => blank($this->getOwnerRecord()->contract_outstanding_amount))
-                    ->tooltip(fn (): ?string => blank($this->getOwnerRecord()->contract_outstanding_amount)
-                        ? 'Available after Accounting Validation fetches the Contract Outstanding.'
-                        : null)
+                    ->disabled(fn (): bool => ! $this->getOwnerRecord()->isFormed())
+                    ->tooltip(fn (): ?string => $this->getOwnerRecord()->isFormed()
+                        ? null
+                        : 'Available after the receivable is formed (Manual Book 4.5).')
                     ->requiresConfirmation()
                     ->modalDescription(fn (): string => $this->generationDescription())
                     ->form([

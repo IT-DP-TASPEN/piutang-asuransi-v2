@@ -17,6 +17,7 @@ class InsuranceCoverLetterRenderer
         return view($preflight->view, [
             'letterDate' => $this->date($letter->letter_date),
             'letterNumber' => $this->text($letter->letter_number),
+            'claimNumber' => $this->text($insuranceReceivable->claim_number),
             'recipientName' => $this->text($preflight->recipientName),
             'recipientAddress' => $this->text($preflight->recipientAddress),
             'customerName' => $this->text($insuranceReceivable->customer_name),

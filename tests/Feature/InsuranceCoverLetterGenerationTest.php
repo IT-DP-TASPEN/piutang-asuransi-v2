@@ -210,7 +210,7 @@ class InsuranceCoverLetterGenerationTest extends TestCase
         Storage::fake('local');
         $branch = BranchOffice::query()->where('branch_code', '000')->firstOrFail();
         $user = User::factory()->create(['branch_office_id' => $branch->id]);
-        $user->assignRole('business_maker');
+        $user->assignRole('insurance_maker');
         $letter = app(GenerateInsuranceCoverLetterAction::class)->handle($this->receivableFor('TASPEN LIFE'), $user);
 
         $this->get(route('insurance-cover-letters.preview', $letter))->assertRedirect('/login');
@@ -257,6 +257,7 @@ class InsuranceCoverLetterGenerationTest extends TestCase
             'contract_outstanding_amount' => '225000000.00',
             'start_period' => '2025-01-01',
             'end_period' => '2030-01-01',
+            'workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED,
             ...$attributes,
         ]);
     }

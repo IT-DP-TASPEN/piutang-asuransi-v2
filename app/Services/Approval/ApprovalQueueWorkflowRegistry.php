@@ -5,6 +5,7 @@ namespace App\Services\Approval;
 use App\Models\ApprovalRequest;
 use App\Services\Approval\ApprovalQueue\CkpnAdjustmentApprovalQueueWorkflowAdapter;
 use App\Services\Approval\ApprovalQueue\CkpnWorkpaperApprovalQueueWorkflowAdapter;
+use App\Services\Approval\ApprovalQueue\ClaimFollowUpApprovalQueueWorkflowAdapter;
 use App\Services\Approval\ApprovalQueue\ClaimStatusChangeApprovalQueueWorkflowAdapter;
 use App\Services\Approval\ApprovalQueue\DocumentCompletenessApprovalQueueWorkflowAdapter;
 use App\Services\Approval\ApprovalQueue\FallbackApprovalQueueWorkflowAdapter;
@@ -29,6 +30,7 @@ class ApprovalQueueWorkflowRegistry
             ApprovalRequest::WORKFLOW_CKPN_ADJUSTMENT => CkpnAdjustmentApprovalQueueWorkflowAdapter::class,
             ApprovalRequest::WORKFLOW_RECEIVABLE_PAYMENT => ReceivablePaymentApprovalQueueWorkflowAdapter::class,
             ApprovalRequest::WORKFLOW_DOCUMENT_COMPLETENESS => DocumentCompletenessApprovalQueueWorkflowAdapter::class,
+            ApprovalRequest::WORKFLOW_CLAIM_FOLLOW_UP => ClaimFollowUpApprovalQueueWorkflowAdapter::class,
         ];
     }
 

@@ -4,6 +4,8 @@ namespace App\Services\Approval;
 
 use App\Models\ApprovalRequest;
 use App\Models\ApprovalStep;
+use App\Models\ClaimFollowUp;
+use App\Models\InsuranceReceivable;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
@@ -37,8 +39,12 @@ class ApprovalService
         ApprovalRequest::WORKFLOW_MANUAL_EARLY_TERMINATION_VERIFICATION => [
             ['role_name' => 'accounting_approver'],
         ],
+        // Staf Asuransi records the insurer decision; Manajer Asuransi approves it (Manual Book 4.6-4.8).
         ApprovalRequest::WORKFLOW_CLAIM_STATUS_UPDATE => [
-            ['role_name' => 'business_approver'],
+            ['role_name' => 'insurance_approver'],
+        ],
+        ApprovalRequest::WORKFLOW_CLAIM_FOLLOW_UP => [
+            ['role_name' => 'insurance_approver'],
         ],
         ApprovalRequest::WORKFLOW_MONTHLY_CKPN_WORKPAPER => [
             ['role_name' => 'accounting_approver'],
@@ -126,6 +132,8 @@ class ApprovalService
                 $this->finalizationService->finalize($request, $actor, $notes);
             }
 
+            $this->refreshClaimLifecycleStatus($request);
+
             return $request->refresh();
         });
     }
@@ -189,6 +197,8 @@ class ApprovalService
                 'to_step_order' => $previous->step_order,
                 'to_role_name' => $previous->role_name,
             ]);
+
+            $this->refreshClaimLifecycleStatus($request);
 
             return $request->refresh();
         });
@@ -305,8 +315,26 @@ class ApprovalService
                 'role_name' => $step->role_name,
             ]);
 
+            $this->refreshClaimLifecycleStatus($request);
+
             return $request->refresh();
         });
+    }
+
+    /**
+     * Approval steps change Status Klaim without saving the receivable (e.g. Pinca approved: Verifikasi Internal).
+     */
+    private function refreshClaimLifecycleStatus(ApprovalRequest $request): void
+    {
+        $receivableId = match ($request->approvable_type) {
+            (new InsuranceReceivable)->getMorphClass() => $request->approvable_id,
+            (new ClaimFollowUp)->getMorphClass() => ClaimFollowUp::query()->whereKey($request->approvable_id)->value('insurance_receivable_id'),
+            default => null,
+        };
+
+        if ($receivableId !== null) {
+            InsuranceReceivable::query()->find($receivableId)?->refreshClaimLifecycleStatus();
+        }
     }
 
     /**

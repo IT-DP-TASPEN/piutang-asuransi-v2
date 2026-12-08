@@ -343,7 +343,6 @@ class ExportCkpnNominativeAction
             $index + 1,
             $item->branch_code ?? $item->branch_name,
             $snapshot['source'] ?? $item->source_label,
-            // Claim and policy numbers arrive in Phase 4; until then the snapshot has none.
             $this->filledString($snapshot['claim_number'] ?? null) ?? '-',
             $item->cif_no,
             $item->customer_name,

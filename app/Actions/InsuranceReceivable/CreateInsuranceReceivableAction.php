@@ -33,6 +33,12 @@ class CreateInsuranceReceivableAction
             ]);
         }
 
+        if (blank($data['policy_number'] ?? null)) {
+            throw ValidationException::withMessages([
+                'policy_number' => 'Nomor Polis/Sertifikat wajib diisi.',
+            ]);
+        }
+
         if (isset($data['date_of_death']) && Carbon::parse($data['date_of_death'])->isAfter(today())) {
             throw ValidationException::withMessages([
                 'date_of_death' => 'Date of death cannot be in the future.',

@@ -64,6 +64,11 @@ use Illuminate\Validation\ValidationException;
     'inquiry_completed_at',
     'early_termination_executed_at',
     'early_termination_resolved_at',
+    'policy_number',
+    'claim_number',
+    'registered_at',
+    'sent_to_insurer_at',
+    'claim_lifecycle_status',
 ])]
 class InsuranceReceivable extends Model
 {
@@ -101,6 +106,46 @@ class InsuranceReceivable extends Model
     public const WORKFLOW_STATUS_EARLY_TERMINATION_EXECUTED = 'early_termination_executed';
 
     public const WORKFLOW_STATUS_EARLY_TERMINATION_RESOLVED = 'early_termination_resolved';
+
+    public const CLAIM_LIFECYCLE_DRAFT = 'draft';
+
+    public const CLAIM_LIFECYCLE_SUBMITTED = 'submitted';
+
+    public const CLAIM_LIFECYCLE_VERIFIKASI_INTERNAL = 'verifikasi_internal';
+
+    public const CLAIM_LIFECYCLE_DOKUMEN_BELUM_LENGKAP = 'dokumen_belum_lengkap';
+
+    public const CLAIM_LIFECYCLE_DOKUMEN_LENGKAP = 'dokumen_lengkap';
+
+    public const CLAIM_LIFECYCLE_TERDAFTAR = 'terdaftar';
+
+    public const CLAIM_LIFECYCLE_DALAM_PROSES_ASURANSI = 'dalam_proses_asuransi';
+
+    public const CLAIM_LIFECYCLE_DISETUJUI = 'disetujui';
+
+    public const CLAIM_LIFECYCLE_DITOLAK = 'ditolak';
+
+    public const CLAIM_LIFECYCLE_PROSES_EX_GRATIA = 'proses_ex_gratia';
+
+    public const CLAIM_LIFECYCLE_SELESAI = 'selesai';
+
+    public const CLAIM_LIFECYCLE_DIBATALKAN = 'dibatalkan';
+
+    public const RECEIVABLE_STATUS_BELUM_TERBENTUK = 'belum_terbentuk';
+
+    public const RECEIVABLE_STATUS_OUTSTANDING = 'outstanding';
+
+    public const RECEIVABLE_STATUS_DIBAYAR_SEBAGIAN = 'dibayar_sebagian';
+
+    public const RECEIVABLE_STATUS_LUNAS = 'lunas';
+
+    public const PAYMENT_TAT_WITHIN = 'dalam_tat';
+
+    public const PAYMENT_TAT_WARNING = 'mendekati_tat';
+
+    public const PAYMENT_TAT_OVERDUE = 'lewat_tat';
+
+    public const PAYMENT_TAT_NOT_CONFIGURED = 'tidak_ada_konfigurasi';
 
     public const SYSTEM_STATUS_INQUIRY_QUEUED = 'inquiry_queued';
 
@@ -373,6 +418,242 @@ class InsuranceReceivable extends Model
                 ->exists() => 'Menunggu Approval Lengkap',
             default => 'Belum Lengkap',
         };
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function claimLifecycleStatusOptions(): array
+    {
+        return [
+            self::CLAIM_LIFECYCLE_DRAFT => 'Draft',
+            self::CLAIM_LIFECYCLE_SUBMITTED => 'Submitted',
+            self::CLAIM_LIFECYCLE_VERIFIKASI_INTERNAL => 'Verifikasi Internal',
+            self::CLAIM_LIFECYCLE_DOKUMEN_BELUM_LENGKAP => 'Dokumen Belum Lengkap',
+            self::CLAIM_LIFECYCLE_DOKUMEN_LENGKAP => 'Dokumen Lengkap',
+            self::CLAIM_LIFECYCLE_TERDAFTAR => 'Terdaftar',
+            self::CLAIM_LIFECYCLE_DALAM_PROSES_ASURANSI => 'Dalam Proses Asuransi',
+            self::CLAIM_LIFECYCLE_DISETUJUI => 'Disetujui',
+            self::CLAIM_LIFECYCLE_DITOLAK => 'Ditolak',
+            self::CLAIM_LIFECYCLE_PROSES_EX_GRATIA => 'Proses Ex-Gratia',
+            self::CLAIM_LIFECYCLE_SELESAI => 'Selesai',
+            self::CLAIM_LIFECYCLE_DIBATALKAN => 'Dibatalkan/Ditolak Internal',
+        ];
+    }
+
+    public function claimBranchCode(): string
+    {
+        return (string) ($this->branch_code ?: $this->branchOffice?->branch_code);
+    }
+
+    /**
+     * KLM/{branch code}/{YYYY}/{seq}: the sequence runs per branch per year. Callers serialize on the branch row.
+     */
+    public static function nextClaimNumber(string $branchCode, int $year): string
+    {
+        $prefix = "KLM/{$branchCode}/{$year}/";
+        $last = self::withTrashed()
+            ->where('claim_number', 'like', $prefix.'%')
+            ->pluck('claim_number')
+            ->map(fn (string $number): int => (int) substr($number, strlen($prefix)))
+            ->max() ?? 0;
+
+        return $prefix.str_pad((string) ($last + 1), 4, '0', STR_PAD_LEFT);
+    }
+
+    public function claimLifecycleStatusLabel(): string
+    {
+        return self::claimLifecycleStatusOptions()[$this->claim_lifecycle_status] ?? (string) $this->claim_lifecycle_status;
+    }
+
+    /**
+     * Status Klaim (Manual Book 6.1), first match wins. The one place that maps workflow events to it.
+     */
+    public function resolveClaimLifecycleStatus(): string
+    {
+        $followUp = $this->claimFollowUps()
+            ->whereIn('status', [ClaimFollowUp::STATUS_APPROVED, ClaimFollowUp::STATUS_COMPLETED])
+            ->latest('id')
+            ->first();
+        $claimCode = ClaimStatus::query()->whereKey($this->claim_status_id)->value('code');
+
+        return match (true) {
+            // Internal rejection or cancel is not an insurer outcome; the manual's list has no value for it.
+            $this->isTerminal() => self::CLAIM_LIFECYCLE_DIBATALKAN,
+            $followUp?->decision === ClaimFollowUp::DECISION_NOT_CONTINUED,
+            $followUp?->status === ClaimFollowUp::STATUS_COMPLETED,
+            // Manual Book 6.1: any paid-off receivable is done, whatever the insurer decided (e.g. Ditolak paid by heirs).
+            $this->receivableStatus() === self::RECEIVABLE_STATUS_LUNAS => self::CLAIM_LIFECYCLE_SELESAI,
+            $followUp !== null => self::CLAIM_LIFECYCLE_PROSES_EX_GRATIA,
+            $claimCode === ClaimStatus::REJECTED_CODE => self::CLAIM_LIFECYCLE_DITOLAK,
+            $claimCode === ClaimStatus::APPROVED_CODE => self::CLAIM_LIFECYCLE_DISETUJUI,
+            $this->sent_to_insurer_at !== null,
+            // Legacy claims were filed with the insurer before import; registration and document rules do not apply.
+            $this->isLegacyOrigin() => self::CLAIM_LIFECYCLE_DALAM_PROSES_ASURANSI,
+            filled($this->claim_number) => self::CLAIM_LIFECYCLE_TERDAFTAR,
+            in_array($this->workflow_status, [self::WORKFLOW_STATUS_DRAFT, self::WORKFLOW_STATUS_RETURNED_TO_BRANCH_MAKER], true) => self::CLAIM_LIFECYCLE_DRAFT,
+            $this->workflow_status === self::WORKFLOW_STATUS_SUBMITTED => $this->branchApproverStepDone()
+                ? self::CLAIM_LIFECYCLE_VERIFIKASI_INTERNAL
+                : self::CLAIM_LIFECYCLE_SUBMITTED,
+            $this->documents_completed_at !== null => self::CLAIM_LIFECYCLE_DOKUMEN_LENGKAP,
+            default => self::CLAIM_LIFECYCLE_DOKUMEN_BELUM_LENGKAP,
+        };
+    }
+
+    public function refreshClaimLifecycleStatus(): void
+    {
+        $status = $this->resolveClaimLifecycleStatus();
+
+        if ($status !== $this->claim_lifecycle_status) {
+            $this->forceFill(['claim_lifecycle_status' => $status])->saveQuietly();
+        }
+    }
+
+    private function branchApproverStepDone(): bool
+    {
+        return $this->approvalRequests()
+            ->where('workflow_code', ApprovalRequest::WORKFLOW_CLAIM_SUBMISSION_BRANCH)
+            ->where('status', ApprovalRequest::STATUS_SUBMITTED)
+            ->whereHas('steps', fn (Builder $query) => $query
+                ->where('role_name', 'branch_approver')
+                ->where('status', ApprovalStep::STATUS_APPROVED))
+            ->exists();
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function receivableStatusOptions(): array
+    {
+        return [
+            self::RECEIVABLE_STATUS_BELUM_TERBENTUK => 'Belum Terbentuk',
+            self::RECEIVABLE_STATUS_OUTSTANDING => 'Outstanding',
+            self::RECEIVABLE_STATUS_DIBAYAR_SEBAGIAN => 'Dibayar Sebagian',
+            self::RECEIVABLE_STATUS_LUNAS => 'Lunas',
+        ];
+    }
+
+    /**
+     * Status Piutang (Manual Book 6.2), derived from formation and the remaining balance.
+     */
+    public function receivableStatus(): string
+    {
+        // The inquiry fills receivable_amount early; only formation (or legacy import) makes it a receivable.
+        if ($this->receivable_amount === null || (! $this->isLegacyOrigin() && $this->receivable_formation_date === null)) {
+            return self::RECEIVABLE_STATUS_BELUM_TERBENTUK;
+        }
+
+        $remaining = (float) $this->remaining_receivable_amount;
+
+        return match (true) {
+            $remaining <= 0 => self::RECEIVABLE_STATUS_LUNAS,
+            $remaining < (float) $this->receivable_amount => self::RECEIVABLE_STATUS_DIBAYAR_SEBAGIAN,
+            default => self::RECEIVABLE_STATUS_OUTSTANDING,
+        };
+    }
+
+    public function scopeReceivableStatus(Builder $query, string $status): void
+    {
+        $formed = fn (Builder $query): Builder => $query->whereNotNull('receivable_amount')
+            ->where(fn (Builder $query) => $query->where('origin_type', self::ORIGIN_TYPE_LEGACY)->orWhereNotNull('receivable_formation_date'));
+
+        match ($status) {
+            self::RECEIVABLE_STATUS_BELUM_TERBENTUK => $query->whereNot($formed),
+            self::RECEIVABLE_STATUS_LUNAS => $query->where($formed)->where('remaining_receivable_amount', '<=', 0),
+            self::RECEIVABLE_STATUS_DIBAYAR_SEBAGIAN => $query->where($formed)
+                ->where('remaining_receivable_amount', '>', 0)
+                ->whereColumn('remaining_receivable_amount', '<', 'receivable_amount'),
+            self::RECEIVABLE_STATUS_OUTSTANDING => $query->where($formed)
+                ->where('remaining_receivable_amount', '>', 0)
+                ->whereColumn('remaining_receivable_amount', '>=', 'receivable_amount'),
+            default => null,
+        };
+    }
+
+    /**
+     * Tanggal keputusan asuransi of the approval now in force: the latest approved change to this claim status.
+     */
+    public function latestDecisionDate(): ?Carbon
+    {
+        $request = $this->claimStatusChangeRequests()
+            ->where('status', ClaimStatusChangeRequest::STATUS_APPROVED)
+            ->where('to_claim_status_id', $this->claim_status_id)
+            ->latest('approved_at')
+            ->latest('id')
+            ->first();
+
+        return $request?->decision_date ?? $request?->approved_at;
+    }
+
+    /**
+     * Payment TAT (Manual Book 4.6): an approved, unpaid claim counted from the insurer decision date in the
+     * insurer's unit. Null when it does not apply.
+     *
+     * @return array{status: string, due_date: ?Carbon, warning_date: ?Carbon, decision_date: Carbon}|null
+     */
+    public function paymentTat(): ?array
+    {
+        if (ClaimStatus::query()->whereKey($this->claim_status_id)->value('code') !== ClaimStatus::APPROVED_CODE
+            || (float) $this->remaining_receivable_amount <= 0) {
+            return null;
+        }
+
+        $decisionDate = $this->latestDecisionDate();
+
+        if (! $decisionDate instanceof Carbon) {
+            return null;
+        }
+
+        $company = $this->insuranceCompany;
+
+        if (! $company?->payment_tat_value || blank($company->payment_tat_unit)) {
+            return ['status' => self::PAYMENT_TAT_NOT_CONFIGURED, 'due_date' => null, 'warning_date' => null, 'decision_date' => $decisionDate];
+        }
+
+        $due = InsuranceCompany::addDays($decisionDate, $company->payment_tat_value, $company->payment_tat_unit);
+        $warning = $company->payment_tat_warning_value
+            ? InsuranceCompany::addDays($decisionDate, $company->payment_tat_warning_value, $company->payment_tat_unit)
+            : null;
+
+        $status = match (true) {
+            today()->gt($due) => self::PAYMENT_TAT_OVERDUE,
+            $warning !== null && today()->gte($warning) => self::PAYMENT_TAT_WARNING,
+            default => self::PAYMENT_TAT_WITHIN,
+        };
+
+        return ['status' => $status, 'due_date' => $due, 'warning_date' => $warning, 'decision_date' => $decisionDate];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function paymentTatStatusOptions(): array
+    {
+        return [
+            self::PAYMENT_TAT_WITHIN => 'Dalam TAT',
+            self::PAYMENT_TAT_WARNING => 'Mendekati TAT',
+            self::PAYMENT_TAT_OVERDUE => 'Lewat TAT',
+            self::PAYMENT_TAT_NOT_CONFIGURED => 'Tidak ada konfigurasi',
+        ];
+    }
+
+    /**
+     * Working-day due dates do not translate to SQL, so the candidates (approved, unpaid) are checked in PHP.
+     * ponytail: loads every approved unpaid claim; store a due date if that set grows large.
+     *
+     * @return list<int>
+     */
+    public static function paymentTatOverdueIds(): array
+    {
+        return self::query()
+            ->with('insuranceCompany')
+            ->whereHas('claimStatus', fn (Builder $query) => $query->where('code', ClaimStatus::APPROVED_CODE))
+            ->where('remaining_receivable_amount', '>', 0)
+            ->get()
+            ->filter(fn (self $receivable): bool => ($receivable->paymentTat()['status'] ?? null) === self::PAYMENT_TAT_OVERDUE)
+            ->pluck('id')
+            ->values()
+            ->all();
     }
 
     /**
@@ -878,6 +1159,14 @@ class InsuranceReceivable extends Model
     }
 
     /**
+     * @return HasMany<ClaimFollowUp, $this>
+     */
+    public function claimFollowUps(): HasMany
+    {
+        return $this->hasMany(ClaimFollowUp::class);
+    }
+
+    /**
      * @return HasMany<InsuranceCoverLetter, $this>
      */
     public function insuranceCoverLetters(): HasMany
@@ -944,6 +1233,8 @@ class InsuranceReceivable extends Model
             'inquiry_completed_at' => 'datetime',
             'early_termination_executed_at' => 'datetime',
             'early_termination_resolved_at' => 'datetime',
+            'registered_at' => 'datetime',
+            'sent_to_insurer_at' => 'date',
         ];
     }
 }

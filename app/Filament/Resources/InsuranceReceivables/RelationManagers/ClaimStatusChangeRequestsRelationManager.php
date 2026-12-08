@@ -5,6 +5,7 @@ namespace App\Filament\Resources\InsuranceReceivables\RelationManagers;
 use App\Actions\ClaimStatusChangeRequest\CancelClaimStatusChangeRequestAction;
 use App\Actions\ClaimStatusChangeRequest\PrepareClaimStatusChangeRequestDataAction;
 use App\Actions\ClaimStatusChangeRequest\SubmitClaimStatusChangeRequestAction;
+use App\Filament\Resources\ClaimStatusChangeRequests\Schemas\ClaimStatusChangeRequestForm;
 use App\Models\ClaimStatus;
 use App\Models\ClaimStatusChangeRequest;
 use App\Models\User;
@@ -46,7 +47,9 @@ class ClaimStatusChangeRequestsRelationManager extends RelationManager
                         ->pluck('name', 'id')
                         ->all())
                     ->searchable()
+                    ->live()
                     ->required(),
+                ClaimStatusChangeRequestForm::decisionDateField(),
                 Textarea::make('reason')
                     ->columnSpanFull()
                     ->maxLength(65535),
@@ -74,6 +77,10 @@ class ClaimStatusChangeRequestsRelationManager extends RelationManager
                 TextColumn::make('toClaimStatus.name')
                     ->label('To')
                     ->badge(),
+                TextColumn::make('decision_date')
+                    ->label('Tgl keputusan')
+                    ->date()
+                    ->placeholder('-'),
                 TextColumn::make('status')
                     ->badge()
                     ->sortable(),
@@ -117,7 +124,7 @@ class ClaimStatusChangeRequestsRelationManager extends RelationManager
                 Action::make('submit')
                     ->label('Edit & Submit')
                     ->color('primary')
-                    ->fillForm(fn (ClaimStatusChangeRequest $record): array => $record->only(['to_claim_status_id', 'reason', 'supporting_document_path']))
+                    ->fillForm(fn (ClaimStatusChangeRequest $record): array => $record->only(['to_claim_status_id', 'decision_date', 'reason', 'supporting_document_path']))
                     ->schema(fn (Schema $schema): Schema => $this->form($schema))
                     ->visible(fn (ClaimStatusChangeRequest $record): bool => in_array($record->status, [
                         ClaimStatusChangeRequest::STATUS_DRAFT,
@@ -130,7 +137,7 @@ class ClaimStatusChangeRequestsRelationManager extends RelationManager
                             return;
                         }
 
-                        $record->fill(collect($data)->only(['to_claim_status_id', 'reason', 'supporting_document_path'])->all())->save();
+                        $record->fill(collect($data)->only(['to_claim_status_id', 'decision_date', 'reason', 'supporting_document_path'])->all())->save();
                         app(SubmitClaimStatusChangeRequestAction::class)->handle($record, $user);
 
                         Notification::make()->success()->title('Claim status request submitted')->send();

@@ -6,12 +6,15 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
+use Illuminate\Support\Carbon;
+use Illuminate\Validation\ValidationException;
 
 #[Fillable([
     'insurance_receivable_id',
     'from_claim_status_id',
     'to_claim_status_id',
     'reason',
+    'decision_date',
     'supporting_document_path',
     'requested_by',
     'approved_by',
@@ -45,6 +48,47 @@ class ClaimStatusChangeRequest extends Model
             self::STATUS_RETURNED => 'Returned',
             self::STATUS_CANCELLED => 'Cancelled',
         ];
+    }
+
+    /**
+     * The target must be an active decision status. Disetujui and Ditolak are insurer decisions (Manual Book
+     * 4.6-4.7): they need the decision date, not in the future, and Ditolak needs its reason for KC.
+     */
+    public static function assertValidDecision(mixed $toClaimStatusId, mixed $decisionDate, mixed $reason): void
+    {
+        $code = ClaimStatus::query()
+            ->whereKey($toClaimStatusId)
+            ->where('is_active', true)
+            ->whereIn('code', ClaimStatus::DECISION_CODES)
+            ->value('code');
+
+        if ($code === null) {
+            throw ValidationException::withMessages([
+                'to_claim_status_id' => 'Target claim status must be an active claim decision status.',
+            ]);
+        }
+
+        if ($code === ClaimStatus::ON_PROCESS_CODE) {
+            return;
+        }
+
+        if (blank($decisionDate)) {
+            throw ValidationException::withMessages([
+                'decision_date' => 'Tanggal keputusan asuransi wajib diisi untuk status Disetujui atau Ditolak.',
+            ]);
+        }
+
+        if (Carbon::parse($decisionDate)->startOfDay()->isAfter(today())) {
+            throw ValidationException::withMessages([
+                'decision_date' => 'Tanggal keputusan asuransi tidak boleh di masa depan.',
+            ]);
+        }
+
+        if ($code === ClaimStatus::REJECTED_CODE && blank($reason)) {
+            throw ValidationException::withMessages([
+                'reason' => 'Alasan penolakan asuransi wajib diisi.',
+            ]);
+        }
     }
 
     /**
@@ -104,6 +148,7 @@ class ClaimStatusChangeRequest extends Model
     {
         return [
             'approved_at' => 'datetime',
+            'decision_date' => 'date',
         ];
     }
 }

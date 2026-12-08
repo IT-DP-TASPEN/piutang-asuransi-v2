@@ -157,6 +157,7 @@ class RunLoanInquiryJob implements ShouldQueue
         }
 
         $receivable->forceFill($updates)->saveQuietly();
+        $receivable->refreshClaimLifecycleStatus();
 
         $logger->log(
             receivable: $receivable,

@@ -233,6 +233,7 @@ class SecurityAuditRegressionTest extends TestCase
                 'date_of_death' => '2026-01-15',
                 'death_document_condition' => 'hospital',
                 'insurance_company_id' => InsuranceCompany::query()->value('id'),
+                'policy_number' => 'POL-001',
             ])
             ->set('data.claim_status_id', $rejected)
             ->call('create')
@@ -355,11 +356,12 @@ class SecurityAuditRegressionTest extends TestCase
 
     public function test_claim_status_approval_refuses_when_status_changed_after_submission(): void
     {
-        $maker = $this->userWithRole('business_maker', '000');
-        $approver = $this->userWithRole('business_approver', '000');
+        $maker = $this->userWithRole('insurance_maker', '000');
+        $approver = $this->userWithRole('insurance_approver', '000');
         $receivable = InsuranceReceivable::factory()->create(['workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED]);
         $request = app(CreateAndSubmitClaimStatusChangeFromReceivableAction::class)->handle($receivable, $maker, [
             'to_claim_status_id' => ClaimStatus::query()->where('code', ClaimStatus::APPROVED_CODE)->value('id'),
+            'decision_date' => today()->toDateString(),
         ]);
         $rejected = (int) ClaimStatus::query()->where('code', ClaimStatus::REJECTED_CODE)->value('id');
         $receivable->forceFill(['claim_status_id' => $rejected])->saveQuietly();
@@ -472,6 +474,7 @@ class SecurityAuditRegressionTest extends TestCase
 
         // Cover letter generated: follow-up uploads stay allowed (Manual Book 4.3/4.5), until documents are complete.
         $receivable->documents()->where('claim_document_type_id', $missingType)->delete();
+        $receivable->forceFill(['workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED])->saveQuietly();
         app(GenerateInsuranceCoverLetterAction::class)->handle($receivable->refresh(), $maker);
         $store($missingType, 'after-letter');
         $receivable->documents()->where('claim_document_type_id', $missingType)->delete();

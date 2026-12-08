@@ -11,6 +11,7 @@ use App\Actions\InsuranceReceivable\CancelInsuranceReceivableAction;
 use App\Actions\InsuranceReceivable\CloseAccountingFollowUpAction;
 use App\Actions\InsuranceReceivable\ConfirmCollectabilityChangeCompletedAction;
 use App\Actions\InsuranceReceivable\DocumentCompletenessAction;
+use App\Actions\InsuranceReceivable\MarkClaimSentToInsurerAction;
 use App\Actions\InsuranceReceivable\QueueEarlyTerminationAction;
 use App\Actions\InsuranceReceivable\RejectInsuranceReceivableApprovalAction;
 use App\Actions\InsuranceReceivable\ResolveEarlyTerminationManuallyAction;
@@ -21,6 +22,7 @@ use App\Actions\InsuranceReceivable\RetryInstallmentRepaymentAction;
 use App\Actions\InsuranceReceivable\ReturnInsuranceReceivableApprovalAction;
 use App\Actions\InsuranceReceivable\SubmitManualEarlyTerminationConfirmationAction;
 use App\Filament\Resources\ApiIntegrationLogs\ApiIntegrationLogResource;
+use App\Filament\Resources\ClaimStatusChangeRequests\Schemas\ClaimStatusChangeRequestForm;
 use App\Filament\Resources\InsuranceReceivables\InsuranceReceivableResource;
 use App\Jobs\RunKolekRpaJob;
 use App\Models\ApprovalRequest;
@@ -39,6 +41,7 @@ use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\Checkbox;
+use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
@@ -100,6 +103,7 @@ class ViewInsuranceReceivable extends ViewRecord
                 $this->approveClaimStatusAction(),
                 $this->rejectClaimStatusAction(),
                 $this->returnClaimStatusAction(),
+                $this->markSentToInsurerAction(),
             ])
                 ->label('Claim Status')
                 ->icon(Heroicon::OutlinedTag)
@@ -743,7 +747,9 @@ class ViewInsuranceReceivable extends ViewRecord
                         ->pluck('name', 'id')
                         ->all())
                     ->searchable()
+                    ->live()
                     ->required(),
+                ClaimStatusChangeRequestForm::decisionDateField(),
                 Textarea::make('reason')->maxLength(65535),
                 FileUpload::make('supporting_document_path')
                     ->label('Supporting document')
@@ -762,6 +768,36 @@ class ViewInsuranceReceivable extends ViewRecord
                 app(CreateAndSubmitClaimStatusChangeFromReceivableAction::class)->handle($this->getRecord(), $user, $data);
 
                 Notification::make()->success()->title('Claim status update submitted')->send();
+            });
+    }
+
+    private function markSentToInsurerAction(): Action
+    {
+        return Action::make('markSentToInsurer')
+            ->label('Tandai dikirim ke asuransi')
+            ->icon(Heroicon::OutlinedPaperAirplane)
+            ->visible(function (): bool {
+                $user = auth()->user();
+
+                return $user instanceof User && MarkClaimSentToInsurerAction::canMark($this->getRecord(), $user);
+            })
+            ->form([
+                DatePicker::make('sent_to_insurer_at')
+                    ->label('Tanggal kirim')
+                    ->default(today())
+                    ->maxDate(today())
+                    ->required(),
+            ])
+            ->action(function (array $data): void {
+                $user = auth()->user();
+
+                if (! $user instanceof User) {
+                    abort(403);
+                }
+
+                $this->record = app(MarkClaimSentToInsurerAction::class)->handle($this->getRecord(), $user, $data['sent_to_insurer_at']);
+
+                Notification::make()->success()->title('Klaim ditandai dikirim ke asuransi')->send();
             });
     }
 
@@ -988,6 +1024,7 @@ class ViewInsuranceReceivable extends ViewRecord
             && ! $this->hasOpenClaimStatusRequest();
 
         return $canCreateRequest
+            || ($user instanceof User && MarkClaimSentToInsurerAction::canMark($this->getRecord(), $user))
             || $this->canActOnPendingClaimStatus('approve')
             || $this->canActOnPendingClaimStatus('reject')
             || $this->canActOnPendingClaimStatus('returnRequest');

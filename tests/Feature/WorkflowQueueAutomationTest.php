@@ -63,6 +63,7 @@ class WorkflowQueueAutomationTest extends TestCase
             'loan_account_number' => '3010001000054745',
             'date_of_death' => '2026-05-01',
             'insurance_company_id' => InsuranceCompany::query()->firstOrFail()->id,
+            'policy_number' => 'POL-001',
         ], $maker);
 
         Queue::assertPushed(RunLoanInquiryJob::class, fn (RunLoanInquiryJob $job): bool => $job->insuranceReceivableId === $receivable->id);
@@ -81,6 +82,7 @@ class WorkflowQueueAutomationTest extends TestCase
             'loan_account_number' => '3010001000054745',
             'date_of_death' => '2026-05-01',
             'insurance_company_id' => InsuranceCompany::query()->firstOrFail()->id,
+            'policy_number' => 'POL-001',
         ], $maker);
 
         $this->assertSame(InsuranceReceivable::SYSTEM_STATUS_INQUIRY_QUEUED, $receivable->system_status);
@@ -427,7 +429,7 @@ class WorkflowQueueAutomationTest extends TestCase
         config(['core_banking.base_url' => 'http://core.test', 'core_banking.signature_secret' => 'secret-key']);
         $this->seedDependencies();
         $accountingApprover = $this->userWithRole('accounting_approver', '000');
-        $businessMaker = $this->userWithRole('business_maker', '000');
+        $insuranceMaker = $this->userWithRole('insurance_maker', '000');
         $receivable = $this->receivableReadyForSubmit($this->userWithRole('branch_maker', '001'), [
             'workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED,
             'system_status' => InsuranceReceivable::SYSTEM_STATUS_EARLY_TERMINATION_FAILED,
@@ -449,7 +451,7 @@ class WorkflowQueueAutomationTest extends TestCase
         $this->assertFalse($resolved->isTerminal());
         $this->assertTrue($resolved->stageLogs()->where('event', 'early_termination_resolved_after_manual_core_execution')->exists());
 
-        Livewire::actingAs($businessMaker)
+        Livewire::actingAs($insuranceMaker)
             ->test(ViewInsuranceReceivable::class, ['record' => $resolved->id])
             ->assertActionVisible('updateClaimStatus');
     }
@@ -498,8 +500,8 @@ class WorkflowQueueAutomationTest extends TestCase
     public function test_claim_status_update_can_be_submitted_and_approved_from_receivable_view(): void
     {
         $this->seedDependencies();
-        $maker = $this->userWithRole('business_maker', '000');
-        $approver = $this->userWithRole('business_approver', '000');
+        $maker = $this->userWithRole('insurance_maker', '000');
+        $approver = $this->userWithRole('insurance_approver', '000');
         $receivable = $this->receivableReadyForSubmit($this->userWithRole('branch_maker', '001'));
         $receivable->forceFill(['workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED])->save();
         $originalStatusId = $receivable->claim_status_id;
@@ -512,6 +514,7 @@ class WorkflowQueueAutomationTest extends TestCase
         app(CreateAndSubmitClaimStatusChangeFromReceivableAction::class)->handle($receivable, $maker, [
             'to_claim_status_id' => $targetStatus->id,
             'reason' => 'Insurance approved claim.',
+            'decision_date' => today()->toDateString(),
         ]);
 
         $request = $receivable->claimStatusChangeRequests()->sole();

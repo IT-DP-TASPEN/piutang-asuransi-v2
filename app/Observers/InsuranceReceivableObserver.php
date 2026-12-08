@@ -25,6 +25,14 @@ class InsuranceReceivableObserver
         }
     }
 
+    /**
+     * Status Klaim follows every saved change (workflow, documents, registration, decision, payment).
+     */
+    public function saved(InsuranceReceivable $insuranceReceivable): void
+    {
+        $insuranceReceivable->refreshClaimLifecycleStatus();
+    }
+
     public function created(InsuranceReceivable $insuranceReceivable): void
     {
         app(InsuranceReceivableStageLogger::class)->log(

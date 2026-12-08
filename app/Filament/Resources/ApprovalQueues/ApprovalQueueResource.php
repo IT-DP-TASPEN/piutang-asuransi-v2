@@ -8,6 +8,7 @@ use App\Models\ApprovalRequest;
 use App\Models\ApprovalStep;
 use App\Models\CkpnAdjustment;
 use App\Models\CkpnWorkpaper;
+use App\Models\ClaimFollowUp;
 use App\Models\ClaimStatusChangeRequest;
 use App\Models\InsuranceReceivable;
 use App\Models\ReceivablePaymentRequest;
@@ -178,6 +179,7 @@ class ApprovalQueueResource extends Resource
             ApprovalRequest::WORKFLOW_CKPN_ADJUSTMENT => 'CKPN Adjustment',
             ApprovalRequest::WORKFLOW_RECEIVABLE_PAYMENT => 'Receivable Payment',
             ApprovalRequest::WORKFLOW_DOCUMENT_COMPLETENESS => 'Dokumen Lengkap',
+            ApprovalRequest::WORKFLOW_CLAIM_FOLLOW_UP => 'Tindak Lanjut Klaim Ditolak',
         ];
     }
 
@@ -443,6 +445,10 @@ class ApprovalQueueResource extends Resource
                 ->whereHasMorph('approvable', [InsuranceReceivable::class], fn (Builder $query) => $query
                     ->whereNull('documents_completed_at')
                     ->whereNotIn('workflow_status', [InsuranceReceivable::WORKFLOW_STATUS_REJECTED, InsuranceReceivable::WORKFLOW_STATUS_CANCELLED])));
+
+            $orWorkflow(fn (Builder $query) => $query
+                ->where('workflow_code', ApprovalRequest::WORKFLOW_CLAIM_FOLLOW_UP)
+                ->whereHasMorph('approvable', [ClaimFollowUp::class], fn (Builder $query) => $query->where('status', ClaimFollowUp::STATUS_SUBMITTED)));
         }
 
         if ($user->can('ResolveEarlyTermination:InsuranceReceivable')) {
@@ -500,6 +506,7 @@ class ApprovalQueueResource extends Resource
         $query
             ->whereHasMorph('approvable', [InsuranceReceivable::class], fn (Builder $query) => $query->where('branch_office_id', $branchOfficeId))
             ->orWhereHasMorph('approvable', [ClaimStatusChangeRequest::class], fn (Builder $query) => $query->whereHas('insuranceReceivable', fn (Builder $query) => $query->where('branch_office_id', $branchOfficeId)))
+            ->orWhereHasMorph('approvable', [ClaimFollowUp::class], fn (Builder $query) => $query->whereHas('insuranceReceivable', fn (Builder $query) => $query->where('branch_office_id', $branchOfficeId)))
             ->orWhereHasMorph('approvable', [ReceivablePaymentRequest::class], fn (Builder $query) => $query->whereHas('insuranceReceivable', fn (Builder $query) => $query->where('branch_office_id', $branchOfficeId)))
             ->orWhereHasMorph('approvable', [CkpnWorkpaper::class], fn (Builder $query) => $query->where('branch_office_id', $branchOfficeId))
             ->orWhereHasMorph('approvable', [CkpnAdjustment::class], fn (Builder $query) => $query->whereHas('ckpnWorkpaper', fn (Builder $query) => $query->where('branch_office_id', $branchOfficeId)));

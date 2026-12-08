@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\InsuranceReceivables\Tables;
 
+use App\Filament\Resources\InsuranceReceivables\Schemas\InsuranceReceivableInfolist;
 use App\Models\InsuranceReceivable;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
@@ -29,6 +30,16 @@ class InsuranceReceivablesTable
                     ->label('Customer')
                     ->searchable()
                     ->sortable(),
+                TextColumn::make('claim_number')
+                    ->label('Nomor klaim')
+                    ->searchable()
+                    ->sortable()
+                    ->placeholder('-'),
+                TextColumn::make('policy_number')
+                    ->label('Nomor polis')
+                    ->searchable()
+                    ->toggleable()
+                    ->placeholder('-'),
                 TextColumn::make('origin_type')
                     ->label('Origin')
                     ->badge()
@@ -38,10 +49,21 @@ class InsuranceReceivablesTable
                     ->label('Insurance')
                     ->searchable()
                     ->sortable(),
-                TextColumn::make('claimStatus.name')
-                    ->label('Claim status')
+                TextColumn::make('claim_lifecycle_status')
+                    ->label('Status klaim')
                     ->badge()
+                    ->formatStateUsing(fn (?string $state): string => InsuranceReceivable::claimLifecycleStatusOptions()[$state] ?? (string) $state)
+                    ->color(fn (?string $state): string => InsuranceReceivableInfolist::claimLifecycleColor($state))
                     ->sortable(),
+                TextColumn::make('claimStatus.name')
+                    ->label('Keputusan asuransi')
+                    ->badge()
+                    ->toggleable()
+                    ->sortable(),
+                TextColumn::make('receivable_status')
+                    ->label('Status piutang')
+                    ->badge()
+                    ->state(fn (InsuranceReceivable $record): string => InsuranceReceivable::receivableStatusOptions()[$record->receivableStatus()]),
                 TextColumn::make('loan_outstanding')
                     ->label('Outstanding')
                     ->money('IDR', 0, 'id_ID')
@@ -79,6 +101,19 @@ class InsuranceReceivablesTable
                     ->relationship('claimStatus', 'name')
                     ->searchable()
                     ->preload(),
+                SelectFilter::make('claim_lifecycle_status')
+                    ->label('Status klaim')
+                    ->options(InsuranceReceivable::claimLifecycleStatusOptions())
+                    ->multiple(),
+                SelectFilter::make('receivable_status')
+                    ->label('Status piutang')
+                    ->options(InsuranceReceivable::receivableStatusOptions())
+                    ->query(fn (Builder $query, array $data): Builder => blank($data['value'] ?? null)
+                        ? $query
+                        : $query->receivableStatus($data['value'])),
+                Filter::make('payment_tat_overdue')
+                    ->label('Lewat TAT pembayaran')
+                    ->query(fn (Builder $query): Builder => $query->whereIn('id', InsuranceReceivable::paymentTatOverdueIds())),
                 SelectFilter::make('origin_type')
                     ->label('Origin')
                     ->options(InsuranceReceivable::originTypeOptions()),

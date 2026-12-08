@@ -71,6 +71,7 @@ class InsuranceReceivableFactory extends Factory
             'branch_office_id' => $branchOffice->id,
             'branch_code' => $branchOffice->branch_code,
             'loan_account_number' => fake()->numerify('301#############'),
+            'policy_number' => fake()->numerify('POL-########'),
             'date_of_death' => fake()->date(),
             'insurance_company_id' => $insuranceCompany->id,
             'claim_status_id' => $claimStatus->id,
