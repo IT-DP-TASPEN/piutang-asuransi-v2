@@ -35,7 +35,9 @@ use App\Policies\ReceivablePaymentRequestPolicy;
 use App\Policies\RolePolicy;
 use App\RateLimit\WhatsAppRateLimit;
 use App\Services\InsuranceCoverLetter\DompdfInsuranceCoverLetterPdfRenderer;
+use Filament\Forms\Components\FileUpload;
 use Filament\Notifications\Notification;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
@@ -67,6 +69,10 @@ class AppServiceProvider extends ServiceProvider
     {
         // The impersonation package swaps the user without a new session id; rotate it like a login would.
         Event::listen([EnterImpersonation::class, LeaveImpersonation::class], fn () => session()->migrate(true));
+
+        // A file over PHP's upload_max_filesize never reaches Livewire and the upload hangs; refuse it in the browser instead.
+        // FilePond reads the KB limit as 1000 bytes, so divide by 1000 to match PHP's byte limit.
+        FileUpload::configureUsing(fn (FileUpload $upload) => $upload->maxSize((int) floor(UploadedFile::getMaxFilesize() / 1000)));
 
         Gate::policy(BranchOffice::class, BranchOfficePolicy::class);
         Gate::policy(InsuranceCompany::class, InsuranceCompanyPolicy::class);

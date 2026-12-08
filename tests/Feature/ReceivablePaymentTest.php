@@ -20,6 +20,7 @@ use Database\Seeders\BranchOfficeSeeder;
 use Database\Seeders\ClaimStatusSeeder;
 use Database\Seeders\InsuranceCompanySeeder;
 use Database\Seeders\RolePermissionSeeder;
+use Filament\Actions\Testing\TestAction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
@@ -303,6 +304,24 @@ class ReceivablePaymentTest extends TestCase
             ])
             ->assertTableHeaderActionsExistInOrder(['createPaymentRequest'])
             ->assertTableActionsExistInOrder([]);
+    }
+
+    public function test_payment_modal_stays_open_when_the_request_is_refused(): void
+    {
+        $receivable = $this->receivable();
+
+        Livewire::actingAs($this->userWithRole('accounting_maker', '000'))
+            ->test(ReceivablePaymentsRelationManager::class, [
+                'ownerRecord' => $receivable,
+                'pageClass' => ViewInsuranceReceivable::class,
+            ])
+            ->callAction(TestAction::make('createPaymentRequest')->table(), [
+                'payment_source' => ReceivablePaymentRequest::PAYMENT_SOURCE_CURRENT_ACCOUNT_MANDIRI_02,
+                'amount' => '20000.00',
+            ])
+            ->assertActionMounted(TestAction::make('createPaymentRequest')->table());
+
+        $this->assertDatabaseCount('receivable_payment_requests', 0);
     }
 
     public function test_recorded_payment_cannot_be_updated_or_deleted(): void

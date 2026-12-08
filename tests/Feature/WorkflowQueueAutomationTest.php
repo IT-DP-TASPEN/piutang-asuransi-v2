@@ -492,7 +492,8 @@ class WorkflowQueueAutomationTest extends TestCase
             ->test(ViewInsuranceReceivable::class, ['record' => $receivable->id])
             ->assertSee('Approval')
             ->assertSee('System')
-            ->assertSee('Claim Status');
+            // Claim status only applies once the receivable is formed; this one is still in branch approval.
+            ->assertDontSee('Claim Status');
     }
 
     public function test_claim_status_update_can_be_submitted_and_approved_from_receivable_view(): void

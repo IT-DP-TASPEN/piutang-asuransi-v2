@@ -8,6 +8,8 @@ use App\Actions\ClaimStatusChangeRequest\PrepareClaimStatusChangeRequestDataActi
 use App\Actions\ClaimStatusChangeRequest\RejectClaimStatusChangeRequestAction;
 use App\Actions\ClaimStatusChangeRequest\SubmitClaimStatusChangeRequestAction;
 use App\Actions\InsuranceCoverLetter\GenerateInsuranceCoverLetterAction;
+use App\Filament\Resources\InsuranceReceivables\Pages\ViewInsuranceReceivable;
+use App\Filament\Resources\InsuranceReceivables\RelationManagers\ClaimStatusChangeRequestsRelationManager;
 use App\Models\ApprovalLog;
 use App\Models\ApprovalRequest;
 use App\Models\ApprovalStep;
@@ -26,6 +28,7 @@ use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
 use Tests\TestCase;
 
 class ClaimStatusChangeRequestWorkflowTest extends TestCase
@@ -148,6 +151,30 @@ class ClaimStatusChangeRequestWorkflowTest extends TestCase
         $this->assertSame('Pengajuan Klaim Asuransi 3010010000000068', $letter->subject);
         $this->assertStringContainsString('Jane Customer', $letter->rendered_html);
         $this->assertStringContainsString('Rp 225.000.000', $letter->rendered_html);
+    }
+
+    public function test_returned_claim_status_request_can_be_resubmitted_from_the_receivable_page(): void
+    {
+        $this->seedDependencies();
+        $maker = $this->userWithRole('business_maker', '000');
+        $receivable = InsuranceReceivable::factory()->create(['workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED]);
+        $request = $receivable->claimStatusChangeRequests()->create([
+            'from_claim_status_id' => $receivable->claim_status_id,
+            'to_claim_status_id' => ClaimStatus::query()->where('code', ClaimStatus::APPROVED_CODE)->value('id'),
+            'reason' => 'Revised',
+            'requested_by' => $maker->id,
+            'status' => ClaimStatusChangeRequest::STATUS_RETURNED,
+        ]);
+
+        Livewire::actingAs($maker)
+            ->test(ClaimStatusChangeRequestsRelationManager::class, [
+                'ownerRecord' => $receivable,
+                'pageClass' => ViewInsuranceReceivable::class,
+            ])
+            ->callTableAction('submit', $request, ['reason' => 'Corrected after return']);
+
+        $this->assertSame(ClaimStatusChangeRequest::STATUS_SUBMITTED, $request->refresh()->status);
+        $this->assertSame('Corrected after return', $request->reason);
     }
 
     private function seedDependencies(): void

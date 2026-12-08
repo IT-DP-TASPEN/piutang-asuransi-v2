@@ -109,7 +109,7 @@ class ReceivablePaymentsRelationManager extends RelationManager
                         Textarea::make('maker_notes')
                             ->maxLength(65535),
                     ])
-                    ->action(function (array $data): void {
+                    ->action(function (array $data, Action $action): void {
                         $user = auth()->user();
 
                         if (! $user instanceof User) {
@@ -129,7 +129,8 @@ class ReceivablePaymentsRelationManager extends RelationManager
                                 ->body($exception->getMessage())
                                 ->send();
 
-                            return;
+                            // Keep the modal open so the maker can fix the amount without refilling the form.
+                            $action->halt();
                         }
 
                         Notification::make()->success()->title('Receivable payment request submitted')->send();

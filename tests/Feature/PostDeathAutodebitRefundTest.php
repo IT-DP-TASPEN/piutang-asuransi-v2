@@ -98,8 +98,11 @@ class PostDeathAutodebitRefundTest extends TestCase
         }
 
         $this->assertSame(InsuranceReceivable::WORKFLOW_STATUS_ACCOUNTING_VALIDATION, $receivable->refresh()->workflow_status);
+        $this->assertStringContainsString('did not post', (string) $receivable->last_error_message);
+        $this->assertTrue($receivable->stageLogs()->where('event', 'post_death_refund_blocked')->exists());
 
         $result = app(ApproveInsuranceReceivableApprovalAction::class)->handle($receivable, $approver);
+        $this->assertTrue($receivable->stageLogs()->where('event', 'post_death_refund_posted')->exists());
         $attempts = GlToGlTransaction::query()->where('purpose', GlToGlTransaction::PURPOSE_POST_DEATH_AUTODEBIT_REFUND)->orderBy('attempt_no')->get();
 
         $this->assertSame(InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED, $result->workflow_status);

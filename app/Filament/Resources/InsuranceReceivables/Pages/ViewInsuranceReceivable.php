@@ -658,7 +658,7 @@ class ViewInsuranceReceivable extends ViewRecord
             ->label('Update Claim Status')
             ->visible(fn (): bool => (auth()->user()?->can('Create:ClaimStatusChangeRequest') ?? false)
                 && (auth()->user()?->can('Submit:ClaimStatusChangeRequest') ?? false)
-                && ! $this->getRecord()->isTerminal()
+                && $this->getRecord()->isFormed()
                 && ! $this->hasOpenClaimStatusRequest())
             ->form([
                 TextInput::make('current_claim_status')
@@ -867,7 +867,7 @@ class ViewInsuranceReceivable extends ViewRecord
 
         $canCreateRequest = ($user?->can('Create:ClaimStatusChangeRequest') ?? false)
             && ($user?->can('Submit:ClaimStatusChangeRequest') ?? false)
-            && ! $this->getRecord()->isTerminal()
+            && $this->getRecord()->isFormed()
             && ! $this->hasOpenClaimStatusRequest();
 
         return $canCreateRequest

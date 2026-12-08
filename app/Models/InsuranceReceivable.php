@@ -238,15 +238,20 @@ class InsuranceReceivable extends Model
     }
 
     /** Claim status only means something once the receivable is formed, and a request must actually change it. */
-    public function assertClaimStatusChangeable(mixed $toClaimStatusId): void
+    public function isFormed(): bool
     {
-        if ($this->isTerminal() || ! in_array($this->workflow_status, [
+        return in_array($this->workflow_status, [
             self::WORKFLOW_STATUS_RECEIVABLE_FORMED,
             self::WORKFLOW_STATUS_MANUAL_EARLY_TERMINATION_PENDING,
             self::WORKFLOW_STATUS_MANUAL_EARLY_TERMINATION_SUBMITTED,
             self::WORKFLOW_STATUS_EARLY_TERMINATION_EXECUTED,
             self::WORKFLOW_STATUS_EARLY_TERMINATION_RESOLVED,
-        ], true)) {
+        ], true);
+    }
+
+    public function assertClaimStatusChangeable(mixed $toClaimStatusId): void
+    {
+        if (! $this->isFormed()) {
             throw ValidationException::withMessages([
                 'insurance_receivable_id' => 'Claim status can only be updated after the receivable is formed.',
             ]);

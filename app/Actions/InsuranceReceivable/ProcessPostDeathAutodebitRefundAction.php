@@ -6,6 +6,7 @@ use App\Models\ApiIntegrationLog;
 use App\Models\GlToGlTransaction;
 use App\Models\InsuranceReceivable;
 use App\Models\User;
+use App\Services\InsuranceReceivable\InsuranceReceivableStageLogger;
 use App\Services\InsuranceReceivable\PostDeathRefundAssessment;
 use Illuminate\Validation\ValidationException;
 
@@ -17,9 +18,24 @@ class ProcessPostDeathAutodebitRefundAction
     public function __construct(
         private readonly PostDeathRefundAssessment $assessment,
         private readonly ExecuteEarlyTerminationRepaymentTopUpAction $glAction,
+        private readonly InsuranceReceivableStageLogger $stageLogger,
     ) {}
 
     public function handle(InsuranceReceivable $receivable, User $user): void
+    {
+        // Accounting closes refund follow-ups, so a block must stay on the receivable, not only in a toast.
+        try {
+            $this->refund($receivable, $user);
+        } catch (ValidationException $exception) {
+            $message = (string) collect($exception->errors())->flatten()->first();
+            $receivable->forceFill(['last_error_message' => $message])->save();
+            $this->stageLogger->log(receivable: $receivable, event: 'post_death_refund_blocked', description: $message, actor: $user);
+
+            throw $exception;
+        }
+    }
+
+    private function refund(InsuranceReceivable $receivable, User $user): void
     {
         // Accounting is settling this loan's refunds by hand for a rejected receivable; posting here could pay twice.
         if (InsuranceReceivable::loanHasOpenAccountingFollowUp((string) $receivable->loan_account_number, $receivable->id)) {
@@ -79,8 +95,17 @@ class ProcessPostDeathAutodebitRefundAction
             );
 
             if (! $transaction->isSatisfied()) {
-                $this->fail("Post-death refund for journal {$payment['journal_number']} did not post: ".($transaction->response_description ?: $transaction->status).'.');
+                $this->fail($transaction->canRetry()
+                    ? "Post-death refund for journal {$payment['journal_number']} did not post: ".($transaction->response_description ?: $transaction->status).'.'
+                    : "Post-death refund for journal {$payment['journal_number']} has an unknown outcome in Core (".($transaction->response_description ?: $transaction->status).'); reconcile it before completing Accounting Validation.');
             }
+
+            $this->stageLogger->log(
+                receivable: $receivable,
+                event: 'post_death_refund_posted',
+                description: "Post-death refund of {$payment['amount']} for journal {$payment['journal_number']} posted to {$assessment['destination_saving_account']}.",
+                actor: $user,
+            );
         }
     }
 

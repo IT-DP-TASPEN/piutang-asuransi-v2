@@ -106,14 +106,14 @@ class ReturnInsuranceReceivableApprovalAction
         if ($request->workflow_code === ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION
             && $insuranceReceivable->installmentRepayment()->lockForUpdate()->first()?->mayHavePosted()) {
             throw ValidationException::withMessages([
-                'installment_repayment' => 'The installment repayment already reached Core. Finish Accounting Validation or resolve the repayment instead.',
+                'installment_repayment' => 'The installment repayment already reached Core, so this receivable cannot go back to the branch. Finish Accounting Validation, or Reject it to open an Accounting follow-up (resolve any Core outcome that is still unknown first).',
             ]);
         }
 
         if ($request->workflow_code === ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION
             && $insuranceReceivable->postDeathRefundMayHavePosted()) {
             throw ValidationException::withMessages([
-                'post_death_refund' => 'A post-death refund already reached Core. Finish Accounting Validation or resolve the refund instead.',
+                'post_death_refund' => 'A post-death refund already reached Core, so this receivable cannot go back to the branch. Finish Accounting Validation, or Reject it to open an Accounting follow-up (resolve any Core outcome that is still unknown first).',
             ]);
         }
     }

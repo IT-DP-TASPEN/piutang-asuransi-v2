@@ -4,6 +4,7 @@ namespace App\Filament\Resources\InsuranceReceivables\RelationManagers;
 
 use App\Actions\ClaimStatusChangeRequest\CancelClaimStatusChangeRequestAction;
 use App\Actions\ClaimStatusChangeRequest\PrepareClaimStatusChangeRequestDataAction;
+use App\Actions\ClaimStatusChangeRequest\SubmitClaimStatusChangeRequestAction;
 use App\Models\ClaimStatus;
 use App\Models\ClaimStatusChangeRequest;
 use App\Models\User;
@@ -87,7 +88,7 @@ class ClaimStatusChangeRequestsRelationManager extends RelationManager
             ->headerActions([
                 CreateAction::make()
                     ->visible(fn (): bool => (auth()->user()?->can('Create:ClaimStatusChangeRequest') ?? false)
-                        && ! $this->getOwnerRecord()->isTerminal()
+                        && $this->getOwnerRecord()->isFormed()
                         && ! $this->getOwnerRecord()->claimStatusChangeRequests()
                             ->whereIn('status', [
                                 ClaimStatusChangeRequest::STATUS_DRAFT,
@@ -112,6 +113,28 @@ class ClaimStatusChangeRequestsRelationManager extends RelationManager
                 ViewAction::make(),
                 EditAction::make()
                     ->visible(fn (ClaimStatusChangeRequest $record): bool => auth()->user()?->can('update', $record) ?? false),
+                // Edit is read-only on the receivable view page, so a returned request is corrected and resubmitted here.
+                Action::make('submit')
+                    ->label('Edit & Submit')
+                    ->color('primary')
+                    ->fillForm(fn (ClaimStatusChangeRequest $record): array => $record->only(['to_claim_status_id', 'reason', 'supporting_document_path']))
+                    ->schema(fn (Schema $schema): Schema => $this->form($schema))
+                    ->visible(fn (ClaimStatusChangeRequest $record): bool => in_array($record->status, [
+                        ClaimStatusChangeRequest::STATUS_DRAFT,
+                        ClaimStatusChangeRequest::STATUS_RETURNED,
+                    ], true) && (auth()->user()?->can('submit', $record) ?? false))
+                    ->action(function (ClaimStatusChangeRequest $record, array $data): void {
+                        $user = auth()->user();
+
+                        if (! $user instanceof User) {
+                            return;
+                        }
+
+                        $record->fill(collect($data)->only(['to_claim_status_id', 'reason', 'supporting_document_path'])->all())->save();
+                        app(SubmitClaimStatusChangeRequestAction::class)->handle($record, $user);
+
+                        Notification::make()->success()->title('Claim status request submitted')->send();
+                    }),
                 Action::make('cancel')
                     ->label('Cancel')
                     ->color('danger')
