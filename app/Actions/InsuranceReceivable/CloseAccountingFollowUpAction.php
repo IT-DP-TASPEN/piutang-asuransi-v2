@@ -23,6 +23,10 @@ class CloseAccountingFollowUpAction
 
     public const DISPOSITION_NOT_REQUIRED = 'not_required';
 
+    public const INSTALLMENT_RECOVERED = 'recovered';
+
+    public const INSTALLMENT_ABSORBED_BY_BANK = 'absorbed_by_bank';
+
     public function __construct(
         private readonly InsuranceReceivableStageLogger $stageLogger,
         private readonly PostDeathRefundAssessment $refundAssessment,
@@ -30,8 +34,9 @@ class CloseAccountingFollowUpAction
 
     /**
      * @param  list<array{journal_number?: string|null, disposition?: string|null, core_reference?: string|null}>  $dispositions
+     * @param  array{disposition?: string|null, core_reference?: string|null}|null  $installmentDisposition
      */
-    public function handle(InsuranceReceivable $receivable, User $user, ?string $notes, ?string $capturePath, array $dispositions, bool $nothingOwedConfirmed = false): InsuranceReceivable
+    public function handle(InsuranceReceivable $receivable, User $user, ?string $notes, ?string $capturePath, array $dispositions, bool $nothingOwedConfirmed = false, ?array $installmentDisposition = null): InsuranceReceivable
     {
         if (! $user->can('closeAccountingFollowUp', $receivable)) {
             throw ValidationException::withMessages(['authorization' => 'You are not allowed to close this Accounting follow-up.']);
@@ -44,7 +49,7 @@ class CloseAccountingFollowUpAction
         CoreOutcomeResolution::assertCapture($capturePath, self::CAPTURE_DIRECTORY);
         $dispositions = $this->validDispositions($dispositions);
 
-        return DB::transaction(function () use ($receivable, $user, $notes, $capturePath, $dispositions, $nothingOwedConfirmed): InsuranceReceivable {
+        return DB::transaction(function () use ($receivable, $user, $notes, $capturePath, $dispositions, $nothingOwedConfirmed, $installmentDisposition): InsuranceReceivable {
             $locked = InsuranceReceivable::query()->whereKey($receivable->getKey())->lockForUpdate()->firstOrFail();
 
             if (! $locked->hasOpenAccountingFollowUp()) {
@@ -76,6 +81,11 @@ class CloseAccountingFollowUpAction
                 throw ValidationException::withMessages(['dispositions' => 'Refunds were not assessed. Record every journal you refunded or cleared, or confirm that no post-death payment needed one.']);
             }
 
+            // Owner decision D3: the bank's own installment posted from OPER must be accounted for, not just the refunds.
+            $installment = ($opened->metadata['installment_repayment'] ?? null) === null
+                ? null
+                : $this->validInstallmentDisposition($installmentDisposition ?? []);
+
             $this->stageLogger->log(
                 receivable: $locked,
                 event: InsuranceReceivable::EVENT_ACCOUNTING_FOLLOW_UP_CLOSED,
@@ -84,6 +94,7 @@ class CloseAccountingFollowUpAction
                     'opened_stage_log_id' => $opened->id,
                     'dispositions' => $dispositions,
                     'nothing_owed_confirmed' => $nothingOwedConfirmed,
+                    'installment_disposition' => $installment,
                     ...CoreOutcomeResolution::capturePayload((string) $capturePath),
                 ],
                 actor: $user,
@@ -106,6 +117,26 @@ class CloseAccountingFollowUpAction
             ->filter()
             ->unique()
             ->values();
+    }
+
+    /**
+     * @param  array{disposition?: string|null, core_reference?: string|null}  $row
+     * @return array{disposition: string, core_reference: string|null}
+     */
+    private function validInstallmentDisposition(array $row): array
+    {
+        $disposition = $row['disposition'] ?? null;
+        $reference = trim((string) ($row['core_reference'] ?? ''));
+
+        if (! in_array($disposition, [self::INSTALLMENT_RECOVERED, self::INSTALLMENT_ABSORBED_BY_BANK], true)) {
+            throw ValidationException::withMessages(['installment_disposition' => 'Record what happened to the bank installment posted from OPER: recovered in Core or absorbed by the bank.']);
+        }
+
+        if ($disposition === self::INSTALLMENT_RECOVERED && $reference === '') {
+            throw ValidationException::withMessages(['installment_disposition' => 'Enter the Core reference that recovered the bank installment.']);
+        }
+
+        return ['disposition' => $disposition, 'core_reference' => $reference === '' ? null : $reference];
     }
 
     /**

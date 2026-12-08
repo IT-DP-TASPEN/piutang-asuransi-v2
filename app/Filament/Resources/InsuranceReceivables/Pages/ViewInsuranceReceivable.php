@@ -468,6 +468,21 @@ class ViewInsuranceReceivable extends ViewRecord
                     ])
                     ->columns(3)
                     ->defaultItems(0),
+                Select::make('installment_disposition')
+                    ->label('Bank installment posted from OPER')
+                    ->helperText(fn (): string => 'Installment '.($this->openedFollowUp()['installment_repayment']['amount'] ?? '').' (journal '.($this->openedFollowUp()['installment_repayment']['journal_id'] ?? 'unknown').').')
+                    ->options([
+                        CloseAccountingFollowUpAction::INSTALLMENT_RECOVERED => 'Recovered in Core',
+                        CloseAccountingFollowUpAction::INSTALLMENT_ABSORBED_BY_BANK => 'Absorbed by the bank',
+                    ])
+                    ->live()
+                    ->required()
+                    ->visible(fn (): bool => ($this->openedFollowUp()['installment_repayment'] ?? null) !== null),
+                TextInput::make('installment_core_reference')
+                    ->label('Core reference of the recovery')
+                    ->required(fn ($get): bool => $get('installment_disposition') === CloseAccountingFollowUpAction::INSTALLMENT_RECOVERED)
+                    ->visible(fn ($get): bool => $get('installment_disposition') === CloseAccountingFollowUpAction::INSTALLMENT_RECOVERED)
+                    ->maxLength(255),
                 Checkbox::make('nothing_owed_confirmed')
                     ->label('I checked Core: no post-death payment needed a refund')
                     ->visible(fn (): bool => ($this->openedFollowUp()['assessed'] ?? true) === false),
@@ -483,6 +498,7 @@ class ViewInsuranceReceivable extends ViewRecord
 
                 app(CloseAccountingFollowUpAction::class)->handle(
                     $this->getRecord(), $user, $data['notes'], $this->coreCapturePath($data), array_values($data['dispositions'] ?? []), (bool) ($data['nothing_owed_confirmed'] ?? false),
+                    ['disposition' => $data['installment_disposition'] ?? null, 'core_reference' => $data['installment_core_reference'] ?? null],
                 );
                 $this->record = $this->getRecord()->refresh();
 

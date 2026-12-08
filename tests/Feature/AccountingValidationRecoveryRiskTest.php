@@ -258,6 +258,20 @@ class AccountingValidationRecoveryRiskTest extends TestCase
         $this->assertSame('J-OWN', $followUp['installment_repayment']['journal_id']);
         $this->assertNotNull($followUp['history_log_id']);
         app(CkpnWorkpaperReadinessValidator::class)->assertNoPendingInsuranceReceivables('2026-06-30', null);
+
+        // Owner decision D3: the bank's OPER installment needs its own disposition before the follow-up closes.
+        $capture = $this->capture(CloseAccountingFollowUpAction::CAPTURE_DIRECTORY);
+        $refunded = [['journal_number' => 'J-AUTODEBIT', 'disposition' => CloseAccountingFollowUpAction::DISPOSITION_REFUNDED_MANUALLY, 'core_reference' => 'J-MANUAL-1']];
+        $close = fn (?array $installment) => $this->swallowKey(fn () => app(CloseAccountingFollowUpAction::class)
+            ->handle($receivable->refresh(), $approver, 'Settled.', $capture, $refunded, false, $installment));
+
+        $this->assertSame('installment_disposition', $close(null));
+        $this->assertSame('installment_disposition', $close(['disposition' => CloseAccountingFollowUpAction::INSTALLMENT_RECOVERED]));
+        $this->assertNull($close(['disposition' => CloseAccountingFollowUpAction::INSTALLMENT_RECOVERED, 'core_reference' => 'J-REVERSAL-1']));
+        $this->assertSame(
+            ['disposition' => CloseAccountingFollowUpAction::INSTALLMENT_RECOVERED, 'core_reference' => 'J-REVERSAL-1'],
+            $receivable->stageLogs()->where('event', InsuranceReceivable::EVENT_ACCOUNTING_FOLLOW_UP_CLOSED)->sole()->metadata['installment_disposition'],
+        );
     }
 
     // A refund never attempted (e.g. LSA mapping missing) is still owed: the history on file decides, not the GL rows.

@@ -182,7 +182,7 @@ class CkpnWorkpaperAndAdjustmentTest extends TestCase
         $this->assertSame(0, $items->firstWhere('insurance_receivable_id', $onCutoff->id)->age_days);
     }
 
-    public function test_workpaper_generation_uses_current_legacy_remaining_amount_not_payment_period_cutoff(): void
+    public function test_workpaper_generation_uses_legacy_remaining_amount_as_of_the_cutoff(): void
     {
         $this->seedDependencies();
         $branch = BranchOffice::query()->where('branch_code', '001')->firstOrFail();
@@ -205,11 +205,12 @@ class CkpnWorkpaperAndAdjustmentTest extends TestCase
         $this->assertSame($legacy->id, $item->insurance_receivable_id);
         $this->assertSame('Legacy', $item->source_label);
         $this->assertSame('10000.00', $item->receivable_amount);
-        $this->assertSame('5000.00', $item->remaining_receivable_amount);
-        $this->assertSame('5000.00', $workpaper->total_receivable_amount);
+        // Owner decision D2: the 1 July payment is after the 30 June cutoff, so it is added back.
+        $this->assertSame('7000.00', $item->remaining_receivable_amount);
+        $this->assertSame('7000.00', $workpaper->total_receivable_amount);
     }
 
-    public function test_workpaper_generation_excludes_fully_paid_legacy_by_current_remaining_amount(): void
+    public function test_workpaper_generation_keeps_legacy_paid_off_in_the_cutoff_month_only(): void
     {
         $this->seedDependencies();
         $branch = BranchOffice::query()->where('branch_code', '001')->firstOrFail();
@@ -222,15 +223,22 @@ class CkpnWorkpaperAndAdjustmentTest extends TestCase
 
         $this->recordSuccessfulPayment($legacy, $maker, '10000.00', '2026-06-30');
 
-        $workpaper = CkpnWorkpaper::query()->create(['period' => '2026-06-30', 'branch_office_id' => $branch->id]);
-        $workpaper = app(GenerateMonthlyCkpnWorkpaperAction::class)->handle($workpaper);
+        // Owner decision D1: paid off during June, so the June Nominatif still shows it with zero remaining and CKPN.
+        $june = app(GenerateMonthlyCkpnWorkpaperAction::class)->handle(CkpnWorkpaper::query()->create(['period' => '2026-06-30', 'branch_office_id' => $branch->id]));
+        $this->assertSame('0.00', $june->items()->sole()->remaining_receivable_amount);
+        $this->assertSame('0.00', $june->total_receivable_amount);
+        $this->assertSame('0.00', $june->total_effective_ckpn_amount);
 
-        $this->assertSame(0, $workpaper->items()->count());
-        $this->assertSame('0.00', $workpaper->total_receivable_amount);
-        $this->assertSame('0.00', $workpaper->total_effective_ckpn_amount);
+        $july = app(GenerateMonthlyCkpnWorkpaperAction::class)->handle(CkpnWorkpaper::query()->create(['period' => '2026-07-31', 'branch_office_id' => $branch->id]));
+        $this->assertSame(0, $july->items()->count());
+
+        $paidOnFirst = $this->legacyReceivable($branch, ['receivable_amount' => '500.00', 'remaining_receivable_amount' => '500.00', 'receivable_formation_date' => '2026-01-01']);
+        $this->recordSuccessfulPayment($paidOnFirst, $maker, '500.00', '2026-08-01');
+        $august = app(GenerateMonthlyCkpnWorkpaperAction::class)->handle(CkpnWorkpaper::query()->create(['period' => '2026-08-15', 'branch_office_id' => $branch->id]));
+        $this->assertSame([$paidOnFirst->id], $august->items()->pluck('insurance_receivable_id')->all());
     }
 
-    public function test_workpaper_generation_uses_current_insurance_remaining_amount(): void
+    public function test_workpaper_generation_adds_back_insurance_payments_after_the_cutoff(): void
     {
         $this->seedDependencies();
         $branch = BranchOffice::query()->where('branch_code', '001')->firstOrFail();
@@ -249,8 +257,8 @@ class CkpnWorkpaperAndAdjustmentTest extends TestCase
 
         $this->assertSame(InsuranceReceivable::ORIGIN_TYPE_WORKFLOW, $item->origin_type);
         $this->assertSame('10000.00', $item->receivable_amount);
-        $this->assertSame('7000.00', $item->remaining_receivable_amount);
-        $this->assertSame('7000.00', $workpaper->total_receivable_amount);
+        $this->assertSame('10000.00', $item->remaining_receivable_amount);
+        $this->assertSame('10000.00', $workpaper->total_receivable_amount);
     }
 
     public function test_payment_after_approved_workpaper_does_not_mutate_existing_item_and_affects_next_generation(): void
