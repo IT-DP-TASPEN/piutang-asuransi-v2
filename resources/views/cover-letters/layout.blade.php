@@ -286,6 +286,9 @@ ul.bullets li {
       </table>
 
 @yield('attachments')
+@if (! empty($outstandingDocuments))
+      <p class="paragraph-tight">Dokumen yang menyusul: {{ implode(', ', $outstandingDocuments) }}.</p>
+@endif
     </div>
 
     <div class="closing signature">

@@ -49,6 +49,10 @@ class ApprovalService
         ApprovalRequest::WORKFLOW_RECEIVABLE_PAYMENT => [
             ['role_name' => 'accounting_approver'],
         ],
+        // Staf Asuransi submits the declaration, so maker-checker leaves only Manajer Asuransi as a step.
+        ApprovalRequest::WORKFLOW_DOCUMENT_COMPLETENESS => [
+            ['role_name' => 'insurance_approver'],
+        ],
     ];
 
     /**
@@ -208,7 +212,12 @@ class ApprovalService
     public function latestActiveRequest(Model $approvable, ?string $workflowCode = null): ?ApprovalRequest
     {
         return $approvable->approvalRequests()
-            ->when($workflowCode, fn ($query) => $query->where('workflow_code', $workflowCode))
+            ->when(
+                $workflowCode,
+                fn ($query) => $query->where('workflow_code', $workflowCode),
+                // Document completeness runs in parallel; a lookup without a code means the main flow.
+                fn ($query) => $query->where('workflow_code', '!=', ApprovalRequest::WORKFLOW_DOCUMENT_COMPLETENESS),
+            )
             ->where('status', ApprovalRequest::STATUS_SUBMITTED)
             ->latest('id')
             ->first();

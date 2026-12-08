@@ -73,7 +73,8 @@ class AutoSubmitInsuranceReceivableForInitialApprovalAction
 
             $insuranceReceivable->forceFill([
                 'workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_SUBMITTED,
-                'submitted_at' => now(),
+                // Day 0 of document reminders and expiry is KC's first submission, so a resubmission keeps it.
+                'submitted_at' => $insuranceReceivable->submitted_at ?? now(),
             ])->save();
 
             $this->stageLogger->log(

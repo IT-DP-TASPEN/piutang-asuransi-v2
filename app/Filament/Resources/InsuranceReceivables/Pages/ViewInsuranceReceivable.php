@@ -10,6 +10,7 @@ use App\Actions\InsuranceReceivable\ApproveInsuranceReceivableApprovalAction;
 use App\Actions\InsuranceReceivable\CancelInsuranceReceivableAction;
 use App\Actions\InsuranceReceivable\CloseAccountingFollowUpAction;
 use App\Actions\InsuranceReceivable\ConfirmCollectabilityChangeCompletedAction;
+use App\Actions\InsuranceReceivable\DocumentCompletenessAction;
 use App\Actions\InsuranceReceivable\QueueEarlyTerminationAction;
 use App\Actions\InsuranceReceivable\RejectInsuranceReceivableApprovalAction;
 use App\Actions\InsuranceReceivable\ResolveEarlyTerminationManuallyAction;
@@ -105,7 +106,38 @@ class ViewInsuranceReceivable extends ViewRecord
                 ->button()
                 ->color('warning')
                 ->visible(fn (): bool => $this->hasVisibleClaimActions()),
+            $this->submitDocumentCompletenessAction(),
         ];
+    }
+
+    private function submitDocumentCompletenessAction(): Action
+    {
+        return Action::make('submitDocumentCompleteness')
+            ->label('Ajukan Dokumen Lengkap')
+            ->icon(Heroicon::OutlinedDocumentCheck)
+            ->color('success')
+            ->requiresConfirmation()
+            ->modalDescription('Semua dokumen wajib sudah diterima. Deklarasi Dokumen Lengkap akan diteruskan ke Manajer Asuransi untuk disetujui.')
+            ->visible(function (): bool {
+                $user = auth()->user();
+
+                return $user instanceof User && app(DocumentCompletenessAction::class)->canSubmit($this->getRecord(), $user);
+            })
+            ->form([
+                Textarea::make('notes')->label('Catatan')->maxLength(65535),
+            ])
+            ->action(function (array $data): void {
+                $user = auth()->user();
+
+                if (! $user instanceof User) {
+                    abort(403);
+                }
+
+                app(DocumentCompletenessAction::class)->submit($this->getRecord(), $user, $data['notes'] ?? null);
+                $this->record = $this->getRecord()->refresh();
+
+                Notification::make()->success()->title('Dokumen Lengkap diajukan ke Manajer Asuransi')->send();
+            });
     }
 
     private function approveAction(): Action

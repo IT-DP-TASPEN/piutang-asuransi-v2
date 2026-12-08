@@ -99,8 +99,10 @@ class InsuranceCoverLetterGenerationTest extends TestCase
         $this->assertStringContainsString('Foto Copy perjanjian kredit yang bersangkutan</li>', $credit->rendered_html);
         $this->assertStringNotContainsString('surat-klaim-ajk', $credit->rendered_html);
         $this->assertStringNotContainsString('Telah meninggal dunia', $credit->rendered_html);
-        $this->assertStringNotContainsString('SLIK OJK', $credit->rendered_html);
-        $this->assertStringNotContainsString('Fotokopi Sertifikat Asuransi', $credit->rendered_html);
+        // The outstanding-documents line names document types; the template text itself must not.
+        $template = str($credit->rendered_html)->before('Dokumen yang menyusul')->toString();
+        $this->assertStringNotContainsString('SLIK OJK', $template);
+        $this->assertStringNotContainsString('Fotokopi Sertifikat Asuransi', $template);
     }
 
     public function test_missing_values_render_as_dash_without_extra_sections(): void
@@ -275,7 +277,6 @@ class InsuranceCoverLetterGenerationTest extends TestCase
         $this->assertStringNotContainsString('Baki Debet</td>', $html);
         $this->assertStringNotContainsString('uploaded', $html);
         $this->assertStringNotContainsString('missing', $html);
-        $this->assertStringNotContainsString('menyusul', $html);
         $this->assertStringNotContainsString('fulfilled', $html);
         $this->assertStringNotContainsString('required', $html);
     }

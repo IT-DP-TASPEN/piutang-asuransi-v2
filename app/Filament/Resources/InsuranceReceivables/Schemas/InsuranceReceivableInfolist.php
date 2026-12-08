@@ -53,6 +53,29 @@ class InsuranceReceivableInfolist
                                             ->label('Origin')
                                             ->formatStateUsing(fn (?string $state): string => InsuranceReceivable::originTypeOptions()[$state] ?? (string) $state)
                                             ->badge(),
+                                        TextEntry::make('document_status')
+                                            ->label('Status dokumen')
+                                            ->state(fn (InsuranceReceivable $record): string => $record->documentStatusLabel())
+                                            ->badge()
+                                            ->color(fn (string $state): string => match ($state) {
+                                                'Lengkap' => 'success',
+                                                'Kedaluwarsa' => 'danger',
+                                                'Menunggu Approval Lengkap' => 'info',
+                                                default => 'warning',
+                                            })
+                                            ->visible(fn (InsuranceReceivable $record): bool => $record->isWorkflowOrigin() && $record->submitted_at !== null),
+                                        TextEntry::make('next_document_reminder')
+                                            ->label('Pengingat berikutnya')
+                                            ->state(fn (InsuranceReceivable $record): mixed => $record->nextDocumentReminderDate())
+                                            ->date()
+                                            ->placeholder('-')
+                                            ->visible(fn (InsuranceReceivable $record): bool => $record->isWorkflowOrigin() && $record->submitted_at !== null),
+                                        TextEntry::make('document_expiry_date')
+                                            ->label('Batas dokumen')
+                                            ->state(fn (InsuranceReceivable $record): mixed => $record->documentExpiryDate())
+                                            ->date()
+                                            ->placeholder('-')
+                                            ->visible(fn (InsuranceReceivable $record): bool => $record->isWorkflowOrigin() && $record->submitted_at !== null),
                                         TextEntry::make('last_error_message')
                                             ->label('Last error')
                                             ->color('danger')
@@ -196,6 +219,7 @@ class InsuranceReceivableInfolist
                             ]),
                         Tabs\Tab::make('Pending approval')
                             ->visible(fn (InsuranceReceivable $record): bool => $record->approvalRequests()
+                                ->where('workflow_code', '!=', ApprovalRequest::WORKFLOW_DOCUMENT_COMPLETENESS)
                                 ->where('status', ApprovalRequest::STATUS_SUBMITTED)
                                 ->exists())
                             ->schema([
@@ -532,6 +556,7 @@ class InsuranceReceivableInfolist
     {
         return $record->approvalRequests()
             ->with(['steps', 'submitter'])
+            ->where('workflow_code', '!=', ApprovalRequest::WORKFLOW_DOCUMENT_COMPLETENESS)
             ->where('status', ApprovalRequest::STATUS_SUBMITTED)
             ->latest('id')
             ->first();

@@ -58,7 +58,7 @@ class StoreClaimDocumentAction
 
         if (! $insuranceReceivable->allowsClaimDocumentUpload($item->status)) {
             throw ValidationException::withMessages([
-                'document' => 'Claim documents are locked at this stage. After submission only missing documents can be added, until the cover letter is generated.',
+                'document' => 'This document cannot be uploaded now. After submission only missing or rejected documents can be uploaded, until the documents are declared complete; accepted documents are locked.',
             ]);
         }
 
@@ -70,6 +70,11 @@ class StoreClaimDocumentAction
                 'mime_type' => 'application/pdf',
                 'uploaded_by' => $user->id,
                 'uploaded_at' => now(),
+                // A new file always goes back to Staf Asuransi for verification.
+                'verification_status' => InsuranceReceivableDocument::VERIFICATION_PENDING,
+                'rejection_reason' => null,
+                'verified_by' => null,
+                'verified_at' => null,
             ],
         );
     }

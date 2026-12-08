@@ -156,7 +156,7 @@ class ClaimDocumentChecklistTest extends TestCase
                 'ownerRecord' => $receivable,
                 'pageClass' => ViewInsuranceReceivable::class,
             ])
-            ->assertSee('0/10 documents uploaded')
+            ->assertSee('0/10 dokumen diunggah, 0 diterima')
             ->assertSee('Tanggal Debitur Meninggal')
             ->assertSee('Formulir Pengajuan Klaim Asuransi');
     }

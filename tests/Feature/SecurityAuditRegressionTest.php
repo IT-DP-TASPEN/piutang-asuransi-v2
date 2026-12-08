@@ -470,10 +470,13 @@ class SecurityAuditRegressionTest extends TestCase
         $store($missingType, 'late-missing');
         $this->assertFalse($maker->can('update', $receivable->documents()->firstOrFail()));
 
-        // Cover letter generated: the set that ships to the insurer is final.
+        // Cover letter generated: follow-up uploads stay allowed (Manual Book 4.3/4.5), until documents are complete.
         $receivable->documents()->where('claim_document_type_id', $missingType)->delete();
         app(GenerateInsuranceCoverLetterAction::class)->handle($receivable->refresh(), $maker);
-        $this->assertValidationBlocked(fn () => $store($missingType, 'after-letter'));
+        $store($missingType, 'after-letter');
+        $receivable->documents()->where('claim_document_type_id', $missingType)->delete();
+        $receivable->forceFill(['documents_completed_at' => now()])->saveQuietly();
+        $this->assertValidationBlocked(fn () => $store($missingType, 'after-completion'));
 
         // Rejected: locked.
         $rejected = InsuranceReceivable::factory()->create([

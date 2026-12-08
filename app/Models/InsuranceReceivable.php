@@ -15,6 +15,7 @@ use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Carbon;
 use Illuminate\Validation\ValidationException;
 
 #[Fillable([
@@ -57,6 +58,8 @@ use Illuminate\Validation\ValidationException;
     'stage',
     'created_by',
     'submitted_at',
+    'documents_completed_at',
+    'documents_expired_at',
     'approved_at',
     'inquiry_completed_at',
     'early_termination_executed_at',
@@ -287,9 +290,9 @@ class InsuranceReceivable extends Model
     }
 
     /**
-     * Claim documents: free to upload or replace while the branch maker owns the draft (draft/returned).
-     * After submission approvers have reviewed them, so only a still-missing slot may be filled, and only
-     * until the cover letter (which ships the documents to the insurer) is generated. Terminal: locked.
+     * Claim documents: free to upload or replace (unless accepted) while the branch maker owns the draft. After
+     * submission KC may still add missing documents and re-upload rejected ones, even after the cover letter
+     * (Manual Book 4.3/4.5), until the documents are declared complete. Terminal: locked.
      */
     public function allowsClaimDocumentUpload(string $checklistStatus): bool
     {
@@ -297,13 +300,79 @@ class InsuranceReceivable extends Model
             return in_array($checklistStatus, [
                 ClaimDocumentChecklistItem::STATUS_MISSING,
                 ClaimDocumentChecklistItem::STATUS_UPLOADED,
+                ClaimDocumentChecklistItem::STATUS_REJECTED,
             ], true);
         }
 
         return $this->isWorkflowOrigin()
             && ! $this->isTerminal()
-            && $checklistStatus === ClaimDocumentChecklistItem::STATUS_MISSING
-            && ! $this->insuranceCoverLetters()->exists();
+            && $this->documents_completed_at === null
+            && in_array($checklistStatus, [
+                ClaimDocumentChecklistItem::STATUS_MISSING,
+                ClaimDocumentChecklistItem::STATUS_REJECTED,
+            ], true);
+    }
+
+    public function documentExpiryDate(): ?Carbon
+    {
+        return $this->submitted_at === null ? null : $this->insuranceCompany?->documentExpiryDate($this->submitted_at);
+    }
+
+    public function receivesDocumentReminders(): bool
+    {
+        return $this->submitted_at !== null
+            && $this->documents_completed_at === null
+            && $this->documents_expired_at === null
+            && $this->isWorkflowOrigin()
+            && ! $this->isTerminal()
+            && $this->insuranceCompany?->hasReminderConfig() === true;
+    }
+
+    /**
+     * Reminders fall on calendar day interval, 2x interval, ... up to the insurer's last reminder day, counted from
+     * submitted_at. Returns the latest such day already reached and not yet sent, so a missed run catches up once.
+     */
+    public function dueDocumentReminderDay(): ?int
+    {
+        if (! $this->receivesDocumentReminders()) {
+            return null;
+        }
+
+        $interval = $this->insuranceCompany->reminder_interval_days;
+        $elapsed = (int) $this->submitted_at->copy()->startOfDay()->diffInDays(today());
+        $latest = min(intdiv($elapsed, $interval), intdiv($this->insuranceCompany->reminder_last_day, $interval)) * $interval;
+
+        return $latest >= $interval && $latest > (int) $this->documentReminders()->max('reminder_day') ? $latest : null;
+    }
+
+    public function nextDocumentReminderDate(): ?Carbon
+    {
+        if (! $this->receivesDocumentReminders()) {
+            return null;
+        }
+
+        if ($this->dueDocumentReminderDay() !== null) {
+            return today();
+        }
+
+        $interval = $this->insuranceCompany->reminder_interval_days;
+        $elapsed = (int) $this->submitted_at->copy()->startOfDay()->diffInDays(today());
+        $next = (intdiv($elapsed, $interval) + 1) * $interval;
+
+        return $next > $this->insuranceCompany->reminder_last_day ? null : $this->submitted_at->copy()->startOfDay()->addDays($next);
+    }
+
+    public function documentStatusLabel(): string
+    {
+        return match (true) {
+            $this->documents_completed_at !== null => 'Lengkap',
+            $this->documents_expired_at !== null => 'Kedaluwarsa',
+            $this->approvalRequests()
+                ->where('workflow_code', ApprovalRequest::WORKFLOW_DOCUMENT_COMPLETENESS)
+                ->where('status', ApprovalRequest::STATUS_SUBMITTED)
+                ->exists() => 'Menunggu Approval Lengkap',
+            default => 'Belum Lengkap',
+        };
     }
 
     /**
@@ -374,7 +443,10 @@ class InsuranceReceivable extends Model
             ], true)
                 // D6: inquiry completed but the automatic submission failed, so nothing is waiting for approval.
                 || ($this->system_status === self::SYSTEM_STATUS_INQUIRY_COMPLETED
-                    && ! $this->approvalRequests()->where('status', ApprovalRequest::STATUS_SUBMITTED)->exists()));
+                    && ! $this->approvalRequests()
+                        ->where('workflow_code', '!=', ApprovalRequest::WORKFLOW_DOCUMENT_COMPLETENESS)
+                        ->where('status', ApprovalRequest::STATUS_SUBMITTED)
+                        ->exists()));
     }
 
     public function canCancelFailedInquiry(): bool
@@ -609,6 +681,14 @@ class InsuranceReceivable extends Model
     public function documents(): HasMany
     {
         return $this->hasMany(InsuranceReceivableDocument::class);
+    }
+
+    /**
+     * @return HasMany<InsuranceReceivableDocumentReminder, $this>
+     */
+    public function documentReminders(): HasMany
+    {
+        return $this->hasMany(InsuranceReceivableDocumentReminder::class);
     }
 
     /**
@@ -858,6 +938,8 @@ class InsuranceReceivable extends Model
             'receivable_amount' => 'decimal:2',
             'remaining_receivable_amount' => 'decimal:2',
             'submitted_at' => 'datetime',
+            'documents_completed_at' => 'datetime',
+            'documents_expired_at' => 'datetime',
             'approved_at' => 'datetime',
             'inquiry_completed_at' => 'datetime',
             'early_termination_executed_at' => 'datetime',

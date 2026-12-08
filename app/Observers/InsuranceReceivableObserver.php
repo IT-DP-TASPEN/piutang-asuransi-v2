@@ -2,6 +2,7 @@
 
 namespace App\Observers;
 
+use App\Actions\InsuranceReceivable\DocumentCompletenessAction;
 use App\Models\InsuranceReceivable;
 use App\Services\InsuranceReceivable\InsuranceReceivableInquiryDispatcher;
 use App\Services\InsuranceReceivable\InsuranceReceivableStageLogger;
@@ -38,6 +39,10 @@ class InsuranceReceivableObserver
 
     public function updated(InsuranceReceivable $insuranceReceivable): void
     {
+        if ($insuranceReceivable->isWorkflowOrigin()) {
+            $this->syncDocumentCompleteness($insuranceReceivable);
+        }
+
         if (! $insuranceReceivable->wasChanged('loan_account_number')) {
             return;
         }
@@ -65,5 +70,23 @@ class InsuranceReceivableObserver
         /** @var InsuranceReceivableInquiryDispatcher $dispatcher */
         $dispatcher = app(InsuranceReceivableInquiryDispatcher::class);
         $dispatcher->dispatch($insuranceReceivable, 'inquiry_requeued');
+    }
+
+    /**
+     * Every path that changes the required set or ends the receivable goes through here (Manual Book 4.3).
+     */
+    private function syncDocumentCompleteness(InsuranceReceivable $insuranceReceivable): void
+    {
+        $action = app(DocumentCompletenessAction::class);
+
+        if ($insuranceReceivable->wasChanged('workflow_status') && $insuranceReceivable->isTerminal()) {
+            $action->closeForTerminal($insuranceReceivable);
+
+            return;
+        }
+
+        if ($insuranceReceivable->wasChanged(['death_document_condition', 'insurance_company_id', 'date_of_death'])) {
+            $action->reopenIfStale($insuranceReceivable);
+        }
     }
 }

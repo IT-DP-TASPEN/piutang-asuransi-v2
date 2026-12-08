@@ -8,7 +8,12 @@ final readonly class ClaimDocumentChecklistItem
 {
     public const STATUS_COMPLETE = 'complete';
 
+    /** Uploaded and waiting for Staf Asuransi to verify it. */
     public const STATUS_UPLOADED = 'uploaded';
+
+    public const STATUS_ACCEPTED = 'accepted';
+
+    public const STATUS_REJECTED = 'rejected';
 
     public const STATUS_MISSING = 'missing';
 
@@ -55,6 +60,24 @@ final readonly class ClaimDocumentChecklistItem
             'original_file_name' => $this->uploadedDocument?->original_file_name,
             'uploaded_by' => $this->uploadedDocument?->uploader?->name,
             'uploaded_at' => $this->uploadedDocument?->uploaded_at,
+            'rejection_reason' => $this->uploadedDocument?->rejection_reason,
+            'verified_by' => $this->uploadedDocument?->verifier?->name,
+            'verified_at' => $this->uploadedDocument?->verified_at,
         ];
+    }
+
+    public static function label(string $status): string
+    {
+        return match ($status) {
+            self::STATUS_COMPLETE => 'Lengkap',
+            self::STATUS_UPLOADED => 'Menunggu verifikasi',
+            self::STATUS_ACCEPTED => 'Diterima',
+            self::STATUS_REJECTED => 'Ditolak',
+            self::STATUS_MISSING => 'Belum diunggah',
+            self::STATUS_NOT_APPLICABLE => 'Tidak berlaku',
+            self::STATUS_PENDING_CONDITION => 'Menunggu kondisi kematian',
+            self::STATUS_MISSING_DATA => 'Data belum diisi',
+            default => $status,
+        };
     }
 }

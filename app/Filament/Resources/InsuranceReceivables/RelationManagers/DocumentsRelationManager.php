@@ -3,14 +3,17 @@
 namespace App\Filament\Resources\InsuranceReceivables\RelationManagers;
 
 use App\Actions\InsuranceReceivable\StoreClaimDocumentAction;
+use App\Actions\InsuranceReceivable\VerifyClaimDocumentAction;
 use App\Data\ClaimDocuments\ClaimDocumentChecklist;
 use App\Data\ClaimDocuments\ClaimDocumentChecklistItem;
 use App\Models\InsuranceReceivable;
+use App\Models\InsuranceReceivableDocument;
 use App\Models\User;
 use App\Services\InsuranceReceivable\ResolveClaimDocumentChecklist;
 use Filament\Actions\Action;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Textarea;
 use Filament\Notifications\Notification;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Support\Icons\Heroicon;
@@ -22,7 +25,7 @@ class DocumentsRelationManager extends RelationManager
 {
     protected static string $relationship = 'documents';
 
-    protected static ?string $title = 'Claim document checklist';
+    protected static ?string $title = 'Checklist dokumen klaim';
 
     public static function canViewForRecord(Model $ownerRecord, string $pageClass): bool
     {
@@ -50,19 +53,27 @@ class DocumentsRelationManager extends RelationManager
                     ->formatStateUsing(fn (bool $state): string => $state ? 'Conditional' : 'Required')
                     ->color(fn (bool $state): string => $state ? 'warning' : 'primary'),
                 TextColumn::make('status')
+                    ->label('Status')
                     ->badge()
-                    ->formatStateUsing(fn (string $state): string => str($state)->replace('_', ' ')->headline()->toString())
+                    ->formatStateUsing(fn (string $state): string => ClaimDocumentChecklistItem::label($state))
+                    ->description(fn (array $record): ?string => filled($record['rejection_reason'] ?? null) && $record['status'] === ClaimDocumentChecklistItem::STATUS_REJECTED
+                        ? 'Alasan: '.$record['rejection_reason']
+                        : null)
                     ->color(fn (string $state): string => match ($state) {
                         ClaimDocumentChecklistItem::STATUS_COMPLETE,
-                        ClaimDocumentChecklistItem::STATUS_UPLOADED => 'success',
+                        ClaimDocumentChecklistItem::STATUS_ACCEPTED => 'success',
+                        ClaimDocumentChecklistItem::STATUS_UPLOADED => 'info',
                         ClaimDocumentChecklistItem::STATUS_MISSING,
+                        ClaimDocumentChecklistItem::STATUS_REJECTED,
                         ClaimDocumentChecklistItem::STATUS_MISSING_DATA => 'danger',
                         ClaimDocumentChecklistItem::STATUS_PENDING_CONDITION => 'warning',
                         default => 'gray',
                     }),
                 TextColumn::make('original_file_name')->label('File'),
-                TextColumn::make('uploaded_by')->label('Uploaded by'),
-                TextColumn::make('uploaded_at')->label('Uploaded at')->dateTime(),
+                TextColumn::make('uploaded_by')->label('Diunggah oleh'),
+                TextColumn::make('uploaded_at')->label('Diunggah pada')->dateTime(),
+                TextColumn::make('verified_by')->label('Diverifikasi oleh'),
+                TextColumn::make('verified_at')->label('Diverifikasi pada')->dateTime(),
             ])
             ->headerActions([
                 Action::make('setDeathDocumentCondition')
@@ -97,8 +108,26 @@ class DocumentsRelationManager extends RelationManager
                     ->visible(fn (array $record): bool => filled($record['uploaded_document_id']))
                     ->url(fn (array $record): string => route('insurance-receivable-documents.download', $record['uploaded_document_id']))
                     ->openUrlInNewTab(),
+                Action::make('acceptDocument')
+                    ->label('Terima')
+                    ->icon(Heroicon::OutlinedCheckCircle)
+                    ->color('success')
+                    ->visible(fn (array $record): bool => $this->canVerify($record))
+                    ->requiresConfirmation()
+                    ->action(fn (array $record) => $this->verify($record, accept: true)),
+                Action::make('rejectDocument')
+                    ->label('Tolak')
+                    ->icon(Heroicon::OutlinedXCircle)
+                    ->color('danger')
+                    ->visible(fn (array $record): bool => $this->canVerify($record))
+                    ->form([
+                        Textarea::make('rejection_reason')
+                            ->label('Alasan penolakan')
+                            ->required(),
+                    ])
+                    ->action(fn (array $data, array $record) => $this->verify($record, accept: false, reason: $data['rejection_reason'])),
                 Action::make('upload')
-                    ->label(fn (array $record): string => filled($record['uploaded_document_id']) ? 'Replace' : 'Upload')
+                    ->label(fn (array $record): string => filled($record['uploaded_document_id']) ? 'Unggah ulang' : 'Unggah')
                     ->icon(Heroicon::OutlinedArrowUpTray)
                     ->visible(fn (array $record): bool => $this->canUpload($record))
                     ->form([
@@ -131,6 +160,33 @@ class DocumentsRelationManager extends RelationManager
                         Notification::make()->success()->title('Claim document saved')->send();
                     }),
             ]);
+    }
+
+    /** @param array<string, mixed> $record */
+    private function canVerify(array $record): bool
+    {
+        $user = auth()->user();
+
+        return $user instanceof User
+            && $record['status'] === ClaimDocumentChecklistItem::STATUS_UPLOADED
+            && filled($record['uploaded_document_id'])
+            && VerifyClaimDocumentAction::canVerify($user, $this->getOwnerRecord());
+    }
+
+    /** @param array<string, mixed> $record */
+    private function verify(array $record, bool $accept, ?string $reason = null): void
+    {
+        $user = auth()->user();
+        abort_unless($user instanceof User && $this->canVerify($record), 403);
+
+        $document = InsuranceReceivableDocument::query()
+            ->where('insurance_receivable_id', $this->getOwnerRecord()->id)
+            ->findOrFail($record['uploaded_document_id']);
+
+        app(VerifyClaimDocumentAction::class)->handle($document, $user, $accept, $reason);
+
+        $this->resetTable();
+        Notification::make()->success()->title($accept ? 'Dokumen diterima' : 'Dokumen ditolak')->send();
     }
 
     private function checklist(): ClaimDocumentChecklist

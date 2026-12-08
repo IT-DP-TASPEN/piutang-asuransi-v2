@@ -47,6 +47,9 @@ class ApprovalRequest extends Model
 
     public const WORKFLOW_RECEIVABLE_PAYMENT = 'receivable_payment';
 
+    /** Runs beside the formation flow on the same receivable; formation lookups must exclude it. */
+    public const WORKFLOW_DOCUMENT_COMPLETENESS = 'document_completeness';
+
     /**
      * @return MorphTo<Model, $this>
      */

@@ -25,6 +25,8 @@ class InsuranceCoverLetterRenderer
             'startPeriod' => $this->date($insuranceReceivable->start_period),
             'endPeriod' => $this->date($insuranceReceivable->end_period),
             'dateOfDeath' => $this->date($insuranceReceivable->date_of_death),
+            // Manual Book 4.5: the letter goes out even when documents are still outstanding; it names them.
+            'outstandingDocuments' => $preflight->checklist->missingDocuments,
         ])->render();
     }
 

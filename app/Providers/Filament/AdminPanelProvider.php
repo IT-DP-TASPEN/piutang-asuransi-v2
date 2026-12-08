@@ -29,6 +29,7 @@ class AdminPanelProvider extends PanelProvider
             ->id('admin')
             ->path('admin')
             ->login(Login::class)
+            ->databaseNotifications()
             ->brandLogo(asset('logo.png'))
             ->favicon(asset('dp.png'))
             ->colors([

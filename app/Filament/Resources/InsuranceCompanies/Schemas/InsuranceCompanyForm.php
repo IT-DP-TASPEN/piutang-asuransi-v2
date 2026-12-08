@@ -53,6 +53,44 @@ class InsuranceCompanyForm
                             ->default(true)
                             ->required(),
                     ]),
+                Section::make('Pengingat, kedaluwarsa dokumen & TAT pembayaran')
+                    ->description('Kosongkan bila asuransi ini tidak memakai pengingat otomatis atau batas kedaluwarsa dokumen.')
+                    ->inlineLabel()
+                    ->columnSpanFull()
+                    ->schema([
+                        TextInput::make('reminder_interval_days')
+                            ->label('Interval pengingat (hari)')
+                            ->integer()
+                            ->minValue(1)
+                            ->requiredWith('reminder_last_day'),
+                        TextInput::make('reminder_last_day')
+                            ->label('Pengingat terakhir (hari ke-)')
+                            ->integer()
+                            ->minValue(1)
+                            ->requiredWith('reminder_interval_days'),
+                        TextInput::make('document_expiry_value')
+                            ->label('Kedaluwarsa dokumen')
+                            ->integer()
+                            ->minValue(1)
+                            ->requiredWith('document_expiry_unit'),
+                        Select::make('document_expiry_unit')
+                            ->label('Satuan kedaluwarsa')
+                            ->options(InsuranceCompany::dayUnitOptions())
+                            ->requiredWith('document_expiry_value'),
+                        TextInput::make('payment_tat_value')
+                            ->label('TAT pembayaran')
+                            ->integer()
+                            ->minValue(1)
+                            ->requiredWith('payment_tat_unit'),
+                        Select::make('payment_tat_unit')
+                            ->label('Satuan TAT')
+                            ->options(InsuranceCompany::dayUnitOptions())
+                            ->requiredWith('payment_tat_value'),
+                        TextInput::make('payment_tat_warning_value')
+                            ->label('Peringatan TAT (sebelum overdue)')
+                            ->integer()
+                            ->minValue(1),
+                    ]),
             ]);
     }
 }

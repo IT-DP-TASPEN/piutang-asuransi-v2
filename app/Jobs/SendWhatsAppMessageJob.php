@@ -12,7 +12,8 @@ class SendWhatsAppMessageJob implements ShouldQueue
 {
     use Queueable;
 
-    public int $tries = 3;
+    /** Real delivery failures; rate-limit releases do not count, so a burst waits instead of failing. */
+    public int $maxExceptions = 3;
 
     /**
      * @param  array<string, mixed>  $meta
@@ -22,6 +23,11 @@ class SendWhatsAppMessageJob implements ShouldQueue
         public string $message,
         public array $meta = [],
     ) {}
+
+    public function retryUntil(): \DateTimeInterface
+    {
+        return now()->addHours(6);
+    }
 
     /**
      * @return list<int>

@@ -177,6 +177,7 @@ class ApprovalQueueResource extends Resource
             ApprovalRequest::WORKFLOW_MONTHLY_CKPN_WORKPAPER => 'CKPN Workpaper',
             ApprovalRequest::WORKFLOW_CKPN_ADJUSTMENT => 'CKPN Adjustment',
             ApprovalRequest::WORKFLOW_RECEIVABLE_PAYMENT => 'Receivable Payment',
+            ApprovalRequest::WORKFLOW_DOCUMENT_COMPLETENESS => 'Dokumen Lengkap',
         ];
     }
 
@@ -436,6 +437,12 @@ class ApprovalQueueResource extends Resource
             $orWorkflow(fn (Builder $query) => $query
                 ->where('workflow_code', ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION)
                 ->whereHasMorph('approvable', [InsuranceReceivable::class], fn (Builder $query) => $query->where('workflow_status', InsuranceReceivable::WORKFLOW_STATUS_ACCOUNTING_VALIDATION)));
+
+            $orWorkflow(fn (Builder $query) => $query
+                ->where('workflow_code', ApprovalRequest::WORKFLOW_DOCUMENT_COMPLETENESS)
+                ->whereHasMorph('approvable', [InsuranceReceivable::class], fn (Builder $query) => $query
+                    ->whereNull('documents_completed_at')
+                    ->whereNotIn('workflow_status', [InsuranceReceivable::WORKFLOW_STATUS_REJECTED, InsuranceReceivable::WORKFLOW_STATUS_CANCELLED])));
         }
 
         if ($user->can('ResolveEarlyTermination:InsuranceReceivable')) {

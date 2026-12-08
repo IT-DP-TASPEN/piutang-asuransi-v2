@@ -12,6 +12,7 @@ use App\Models\InsuranceReceivable;
 use App\Models\User;
 use App\Services\InsuranceReceivable\InsuranceReceivableStageLogger;
 use App\Services\InsuranceReceivable\OperRepaymentAccount;
+use App\Services\InsuranceReceivable\ResolveClaimDocumentChecklist;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Illuminate\Support\Facades\DB;
@@ -34,6 +35,7 @@ class ApprovalFinalizationService
             ApprovalRequest::WORKFLOW_ACCOUNTING_RECEIVABLE_VALIDATION => $this->finalizeAccountingValidation($approvalRequest, $actor, $notes),
             ApprovalRequest::WORKFLOW_CLAIM_STATUS_UPDATE => $this->finalizeClaimStatusUpdate($approvalRequest, $actor, $notes),
             ApprovalRequest::WORKFLOW_CKPN_ADJUSTMENT => $this->finalizeCkpnAdjustment($approvalRequest, $actor),
+            ApprovalRequest::WORKFLOW_DOCUMENT_COMPLETENESS => $this->finalizeDocumentCompleteness($approvalRequest, $actor, $notes),
             default => null,
         };
     }
@@ -228,6 +230,34 @@ class ApprovalFinalizationService
             fromStatus: $fromStatus,
             toStatus: $request->toClaimStatus?->code,
             description: $notes ?: 'Claim status update approved.',
+            actor: $actor,
+            approvalRequest: $approvalRequest,
+        );
+    }
+
+    private function finalizeDocumentCompleteness(ApprovalRequest $approvalRequest, User $actor, ?string $notes): void
+    {
+        $receivable = $approvalRequest->approvable;
+
+        if (! $receivable instanceof InsuranceReceivable) {
+            return;
+        }
+
+        $receivable = InsuranceReceivable::query()->lockForUpdate()->findOrFail($receivable->id);
+
+        if ($receivable->isTerminal() || ! app(ResolveClaimDocumentChecklist::class)->handle($receivable)->complete) {
+            throw ValidationException::withMessages([
+                'documents' => 'Every required document must be accepted before Dokumen Lengkap is approved.',
+            ]);
+        }
+
+        // Stops reminders and expiry for this receivable.
+        $receivable->forceFill(['documents_completed_at' => now()])->save();
+
+        $this->stageLogger->log(
+            receivable: $receivable,
+            event: 'document_completeness_approved',
+            description: $notes ?: 'Dokumen Lengkap disetujui Manajer Asuransi.',
             actor: $actor,
             approvalRequest: $approvalRequest,
         );

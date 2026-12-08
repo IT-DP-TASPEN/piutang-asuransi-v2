@@ -14,10 +14,32 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'mime_type',
     'uploaded_by',
     'uploaded_at',
+    'verification_status',
+    'rejection_reason',
+    'verified_by',
+    'verified_at',
 ])]
 class InsuranceReceivableDocument extends Model
 {
     public const DISK = InsuranceReceivable::DOCUMENT_DISK;
+
+    public const VERIFICATION_PENDING = 'pending';
+
+    public const VERIFICATION_ACCEPTED = 'accepted';
+
+    public const VERIFICATION_REJECTED = 'rejected';
+
+    /**
+     * @return array<string, string>
+     */
+    public static function verificationStatusOptions(): array
+    {
+        return [
+            self::VERIFICATION_PENDING => 'Menunggu verifikasi',
+            self::VERIFICATION_ACCEPTED => 'Diterima',
+            self::VERIFICATION_REJECTED => 'Ditolak',
+        ];
+    }
 
     /**
      * @return BelongsTo<InsuranceReceivable, $this>
@@ -43,10 +65,19 @@ class InsuranceReceivableDocument extends Model
         return $this->belongsTo(User::class, 'uploaded_by');
     }
 
+    /**
+     * @return BelongsTo<User, $this>
+     */
+    public function verifier(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'verified_by');
+    }
+
     protected function casts(): array
     {
         return [
             'uploaded_at' => 'datetime',
+            'verified_at' => 'datetime',
         ];
     }
 }

@@ -29,6 +29,16 @@ class InsuranceCompanySeeder extends Seeder
             ['name' => 'PT AJRI', 'claim_type' => 'ajk', 'ckpn_weight' => '10', 'legal_name' => null, 'letter_recipient_name' => null, 'letter_recipient_address' => null],
         ];
 
+        // Manual Book Bab 5: reminder schedule, document expiry and payment TAT (TAT is used from Phase 4).
+        $documentConfig = [
+            'PT ASURANSI ASEI INDONESIA' => [5, 60, 60, 'calendar', 14, 'calendar', null],
+            'PT VICTORIA ALIFE INDONESIA' => [5, 30, 30, 'working', 30, 'working', null],
+            'MNC ASURANSI' => [5, 30, 30, 'calendar', 14, 'calendar', null],
+            'PT ASURANSI JIWA RELIANCE' => [5, 60, 150, 'calendar', 30, 'working', 14],
+            'HEKSA SOLUTION INSURANCE' => [5, 30, 30, 'calendar', 14, 'working', null],
+            'ASURANSI BPJS TK' => [5, 30, 30, 'calendar', 7, 'working', null],
+        ];
+
         foreach ($companies as $company) {
             $insuranceCompany = InsuranceCompany::query()->firstOrNew(['name' => $company['name']]);
             $weight = $company['ckpn_weight'];
@@ -44,6 +54,23 @@ class InsuranceCompanySeeder extends Seeder
             // The weight is a governed CKPN parameter: seed it once, never reset an admin's change.
             if (! $insuranceCompany->exists) {
                 $insuranceCompany->ckpn_weight = $weight;
+            }
+
+            // Seed only empty fields, never overwrite an admin's change (same rule as the weight).
+            $config = array_combine([
+                'reminder_interval_days',
+                'reminder_last_day',
+                'document_expiry_value',
+                'document_expiry_unit',
+                'payment_tat_value',
+                'payment_tat_unit',
+                'payment_tat_warning_value',
+            ], $documentConfig[$company['name']] ?? array_fill(0, 7, null));
+
+            foreach ($config as $field => $value) {
+                if ($insuranceCompany->{$field} === null) {
+                    $insuranceCompany->{$field} = $value;
+                }
             }
 
             $insuranceCompany->save();
