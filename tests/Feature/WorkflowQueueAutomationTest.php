@@ -285,6 +285,26 @@ class WorkflowQueueAutomationTest extends TestCase
             ->assertActionHidden('returnApproval');
     }
 
+    // R5B-01: a claim returned to the branch maker is not an inquiry failure; the timeline must not say so.
+    public function test_cancel_description_reflects_why_the_claim_was_cancelled(): void
+    {
+        $this->seedDependencies();
+        $maker = $this->userWithRole('branch_maker', '001');
+        $failed = $this->receivableFor($maker, ['system_status' => InsuranceReceivable::SYSTEM_STATUS_INQUIRY_FAILED]);
+        $returned = $this->receivableFor($maker, [
+            'workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RETURNED_TO_BRANCH_MAKER,
+            'system_status' => InsuranceReceivable::SYSTEM_STATUS_REINQUIRY_REQUIRED,
+        ]);
+
+        $failedLog = app(CancelInsuranceReceivableAction::class)->handle($failed, $maker, 'No core data.')
+            ->stageLogs()->where('event', 'technical_inquiry_failure_cancelled')->sole();
+        $returnedLog = app(CancelInsuranceReceivableAction::class)->handle($returned, $maker, 'Heirs withdrew.')
+            ->stageLogs()->where('event', 'technical_inquiry_failure_cancelled')->sole();
+
+        $this->assertSame('Insurance Receivable cancelled by user: No core data.', $failedLog->description);
+        $this->assertSame('Insurance Receivable cancelled by user: Heirs withdrew.', $returnedLog->description);
+    }
+
     // D6: a draft whose inquiry completed but whose auto-submit failed can rerun the inquiry, which submits again.
     public function test_completed_inquiry_without_submission_can_retry_inquiry(): void
     {

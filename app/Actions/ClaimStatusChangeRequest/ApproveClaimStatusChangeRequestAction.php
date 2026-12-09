@@ -28,11 +28,7 @@ class ApproveClaimStatusChangeRequestAction
             ]);
         }
 
-        if ($claimStatusChangeRequest->insuranceReceivable->isTerminal()) {
-            throw ValidationException::withMessages([
-                'insurance_receivable_id' => 'Terminal receivables cannot update claim status.',
-            ]);
-        }
+        $claimStatusChangeRequest->insuranceReceivable()->firstOrFail()->assertClaimStatusOpen();
 
         $this->approvalService->approveCurrentStep($this->activeApprovalRequestFor($claimStatusChangeRequest), $user, $notes);
 

@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Actions\ClaimStatusChangeRequest\ApproveClaimStatusChangeRequestAction;
 use App\Actions\ClaimStatusChangeRequest\CancelClaimStatusChangeRequestAction;
+use App\Actions\ClaimStatusChangeRequest\CreateAndSubmitClaimStatusChangeFromReceivableAction;
 use App\Actions\ClaimStatusChangeRequest\PrepareClaimStatusChangeRequestDataAction;
 use App\Actions\ClaimStatusChangeRequest\RejectClaimStatusChangeRequestAction;
 use App\Actions\ClaimStatusChangeRequest\SubmitClaimStatusChangeRequestAction;
@@ -19,6 +20,7 @@ use App\Models\ClaimStatusChangeRequest;
 use App\Models\InsuranceCoverLetter;
 use App\Models\InsuranceReceivable;
 use App\Models\User;
+use App\Services\Approval\ApprovalService;
 use Database\Seeders\BranchOfficeSeeder;
 use Database\Seeders\ClaimDocumentSeeder;
 use Database\Seeders\ClaimStatusSeeder;
@@ -177,6 +179,147 @@ class ClaimStatusChangeRequestWorkflowTest extends TestCase
 
         $this->assertSame(ClaimStatusChangeRequest::STATUS_SUBMITTED, $request->refresh()->status);
         $this->assertSame('Corrected after return', $request->reason);
+    }
+
+    // R5: a finished claim (Selesai/Dibatalkan) keeps its claim status; no create, submit, approve or UI action.
+    public function test_finished_claim_status_cannot_be_changed(): void
+    {
+        $this->seedDependencies();
+        $maker = $this->userWithRole('insurance_maker', '000');
+        $approver = $this->userWithRole('insurance_approver', '000');
+        $receivable = InsuranceReceivable::factory()->create(['workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED]);
+        $rejected = ClaimStatus::query()->where('code', ClaimStatus::REJECTED_CODE)->firstOrFail();
+        $submitted = app(SubmitClaimStatusChangeRequestAction::class)->handle($this->createDraftRequest($receivable, $rejected, $maker), $maker);
+        $draft = ClaimStatusChangeRequest::query()->create([
+            'insurance_receivable_id' => $receivable->id,
+            'from_claim_status_id' => $receivable->claim_status_id,
+            'to_claim_status_id' => $rejected->id,
+            'requested_by' => $maker->id,
+            'status' => ClaimStatusChangeRequest::STATUS_DRAFT,
+        ]);
+        // No open request on this one, so only the finished claim can hide the action.
+        $untouched = InsuranceReceivable::factory()->create(['workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED]);
+        Livewire::actingAs($maker)->test(ViewInsuranceReceivable::class, ['record' => $untouched->id])
+            ->assertActionVisible('updateClaimStatus');
+        InsuranceReceivable::query()->whereKey([$receivable->id, $untouched->id])
+            ->update(['claim_lifecycle_status' => InsuranceReceivable::CLAIM_LIFECYCLE_SELESAI]);
+        $receivable->refresh();
+
+        Livewire::actingAs($maker)
+            ->test(ViewInsuranceReceivable::class, ['record' => $untouched->id])
+            ->assertActionHidden('updateClaimStatus');
+
+        foreach ([
+            fn () => $this->createDraftRequest($receivable, $rejected, $maker),
+            fn () => app(SubmitClaimStatusChangeRequestAction::class)->handle($draft, $maker),
+            fn () => app(ApproveClaimStatusChangeRequestAction::class)->handle($submitted->refresh(), $approver),
+        ] as $attempt) {
+            try {
+                $attempt();
+                $this->fail('A finished claim status was changeable.');
+            } catch (ValidationException $e) {
+                $this->assertArrayHasKey('insurance_receivable_id', $e->errors());
+            }
+        }
+
+        $this->assertNotSame($rejected->id, $receivable->refresh()->claim_status_id);
+    }
+
+    // A page or request loaded before payoff holds a stale receivable; the lock must use the fresh row.
+    public function test_stale_receivable_cannot_change_a_claim_finished_since_it_was_loaded(): void
+    {
+        $this->seedDependencies();
+        $maker = $this->userWithRole('insurance_maker', '000');
+        $approver = $this->userWithRole('insurance_approver', '000');
+        $rejected = ClaimStatus::query()->where('code', ClaimStatus::REJECTED_CODE)->firstOrFail();
+        $formed = ['workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED];
+
+        $forCreate = InsuranceReceivable::factory()->create($formed);
+        $forSubmit = InsuranceReceivable::factory()->create($formed);
+        $draft = ClaimStatusChangeRequest::query()->create([
+            'insurance_receivable_id' => $forSubmit->id,
+            'from_claim_status_id' => $forSubmit->claim_status_id,
+            'to_claim_status_id' => $rejected->id,
+            'decision_date' => today()->toDateString(),
+            'reason' => 'Stale draft',
+            'requested_by' => $maker->id,
+            'status' => ClaimStatusChangeRequest::STATUS_DRAFT,
+        ]);
+        $draft->load('insuranceReceivable');
+        $forApprove = InsuranceReceivable::factory()->create($formed);
+        $submitted = app(SubmitClaimStatusChangeRequestAction::class)->handle($this->createDraftRequest($forApprove, $rejected, $maker), $maker);
+        $submitted->load('insuranceReceivable');
+        $forFinalize = InsuranceReceivable::factory()->create($formed);
+        $toFinalize = app(SubmitClaimStatusChangeRequestAction::class)->handle($this->createDraftRequest($forFinalize, $rejected, $maker), $maker);
+
+        InsuranceReceivable::query()->whereKey([$forCreate->id, $forSubmit->id, $forApprove->id, $forFinalize->id])
+            ->update(['claim_lifecycle_status' => InsuranceReceivable::CLAIM_LIFECYCLE_SELESAI]);
+
+        foreach ([
+            'create' => fn () => app(CreateAndSubmitClaimStatusChangeFromReceivableAction::class)->handle($forCreate, $maker, [
+                'to_claim_status_id' => $rejected->id,
+                'decision_date' => today()->toDateString(),
+                'reason' => 'Stale page',
+            ]),
+            'submit' => fn () => app(SubmitClaimStatusChangeRequestAction::class)->handle($draft, $maker),
+            'approve' => fn () => app(ApproveClaimStatusChangeRequestAction::class)->handle($submitted, $approver),
+            'finalize' => fn () => app(ApprovalService::class)->approveCurrentStep(
+                app(ApprovalService::class)->latestActiveRequest($toFinalize, ApprovalRequest::WORKFLOW_CLAIM_STATUS_UPDATE),
+                $approver,
+            ),
+        ] as $path => $attempt) {
+            try {
+                $attempt();
+                $this->fail("Stale {$path} changed a finished claim.");
+            } catch (ValidationException $e) {
+                $this->assertArrayHasKey('insurance_receivable_id', $e->errors(), $path);
+            }
+        }
+
+        foreach ([$forCreate, $forSubmit, $forApprove, $forFinalize] as $receivable) {
+            $this->assertNotSame($rejected->id, $receivable->refresh()->claim_status_id);
+        }
+    }
+
+    public function test_finished_claim_hides_request_edit_and_submit_actions(): void
+    {
+        $this->seedDependencies();
+        $maker = $this->userWithRole('insurance_maker', '000');
+        $receivable = InsuranceReceivable::factory()->create(['workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED]);
+        $request = $receivable->claimStatusChangeRequests()->create([
+            'from_claim_status_id' => $receivable->claim_status_id,
+            'to_claim_status_id' => ClaimStatus::query()->where('code', ClaimStatus::APPROVED_CODE)->value('id'),
+            'decision_date' => today()->toDateString(),
+            'requested_by' => $maker->id,
+            'status' => ClaimStatusChangeRequest::STATUS_RETURNED,
+        ]);
+        $component = fn () => Livewire::actingAs($maker)->test(ClaimStatusChangeRequestsRelationManager::class, [
+            'ownerRecord' => $receivable->refresh(),
+            'pageClass' => ViewInsuranceReceivable::class,
+        ]);
+
+        $component()->assertTableActionVisible('submit', $request);
+
+        $receivable->forceFill(['claim_lifecycle_status' => InsuranceReceivable::CLAIM_LIFECYCLE_SELESAI])->saveQuietly();
+
+        $component()->assertTableActionHidden('submit', $request);
+    }
+
+    public function test_finished_claim_hides_pending_request_approve_but_keeps_reject(): void
+    {
+        $this->seedDependencies();
+        $maker = $this->userWithRole('insurance_maker', '000');
+        $approver = $this->userWithRole('insurance_approver', '000');
+        $receivable = InsuranceReceivable::factory()->create(['workflow_status' => InsuranceReceivable::WORKFLOW_STATUS_RECEIVABLE_FORMED]);
+        $target = ClaimStatus::query()->where('code', ClaimStatus::REJECTED_CODE)->firstOrFail();
+        app(SubmitClaimStatusChangeRequestAction::class)->handle($this->createDraftRequest($receivable, $target, $maker), $maker);
+
+        $page = fn () => Livewire::actingAs($approver)->test(ViewInsuranceReceivable::class, ['record' => $receivable->id]);
+        $page()->assertActionVisible('approveClaimStatusUpdate');
+
+        $receivable->refresh()->forceFill(['claim_lifecycle_status' => InsuranceReceivable::CLAIM_LIFECYCLE_SELESAI])->saveQuietly();
+
+        $page()->assertActionHidden('approveClaimStatusUpdate')->assertActionVisible('rejectClaimStatusUpdate');
     }
 
     private function seedDependencies(): void

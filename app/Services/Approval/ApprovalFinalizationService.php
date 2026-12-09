@@ -213,6 +213,7 @@ class ApprovalFinalizationService
         ClaimStatusChangeRequest::assertValidDecision($request->to_claim_status_id, $request->decision_date, $request->reason);
 
         $receivable = InsuranceReceivable::query()->whereKey($request->insurance_receivable_id)->lockForUpdate()->firstOrFail();
+        $receivable->assertClaimStatusOpen();
 
         // The approver judged a change from from_claim_status_id; refuse if another path changed it since.
         if ((int) $receivable->claim_status_id !== (int) $request->from_claim_status_id) {

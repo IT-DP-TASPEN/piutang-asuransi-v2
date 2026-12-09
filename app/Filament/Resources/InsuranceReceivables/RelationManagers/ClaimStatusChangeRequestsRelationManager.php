@@ -96,6 +96,7 @@ class ClaimStatusChangeRequestsRelationManager extends RelationManager
                 CreateAction::make()
                     ->visible(fn (): bool => (auth()->user()?->can('Create:ClaimStatusChangeRequest') ?? false)
                         && $this->getOwnerRecord()->isFormed()
+                        && ! $this->getOwnerRecord()->isClaimStatusLocked()
                         && ! $this->getOwnerRecord()->claimStatusChangeRequests()
                             ->whereIn('status', [
                                 ClaimStatusChangeRequest::STATUS_DRAFT,
@@ -119,7 +120,8 @@ class ClaimStatusChangeRequestsRelationManager extends RelationManager
             ->recordActions([
                 ViewAction::make(),
                 EditAction::make()
-                    ->visible(fn (ClaimStatusChangeRequest $record): bool => auth()->user()?->can('update', $record) ?? false),
+                    ->visible(fn (ClaimStatusChangeRequest $record): bool => ! $this->getOwnerRecord()->isClaimStatusLocked()
+                        && (auth()->user()?->can('update', $record) ?? false)),
                 // Edit is read-only on the receivable view page, so a returned request is corrected and resubmitted here.
                 Action::make('submit')
                     ->label('Edit & Submit')
@@ -129,7 +131,8 @@ class ClaimStatusChangeRequestsRelationManager extends RelationManager
                     ->visible(fn (ClaimStatusChangeRequest $record): bool => in_array($record->status, [
                         ClaimStatusChangeRequest::STATUS_DRAFT,
                         ClaimStatusChangeRequest::STATUS_RETURNED,
-                    ], true) && (auth()->user()?->can('submit', $record) ?? false))
+                    ], true) && ! $this->getOwnerRecord()->isClaimStatusLocked()
+                        && (auth()->user()?->can('submit', $record) ?? false))
                     ->action(function (ClaimStatusChangeRequest $record, array $data): void {
                         $user = auth()->user();
 

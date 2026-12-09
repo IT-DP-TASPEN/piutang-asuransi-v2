@@ -319,6 +319,8 @@ class InsuranceReceivable extends Model
 
     public function assertClaimStatusChangeable(mixed $toClaimStatusId): void
     {
+        $this->assertClaimStatusOpen();
+
         if (! $this->isFormed()) {
             throw ValidationException::withMessages([
                 'insurance_receivable_id' => 'Claim status can only be updated after the receivable is formed.',
@@ -328,6 +330,21 @@ class InsuranceReceivable extends Model
         if ((int) $toClaimStatusId === (int) $this->claim_status_id) {
             throw ValidationException::withMessages([
                 'to_claim_status_id' => 'Target claim status is the same as the current claim status.',
+            ]);
+        }
+    }
+
+    /** Selesai or Dibatalkan (or an internally ended workflow): the claim status is final. */
+    public function isClaimStatusLocked(): bool
+    {
+        return $this->isTerminal() || $this->isClaimClosed();
+    }
+
+    public function assertClaimStatusOpen(): void
+    {
+        if ($this->isClaimStatusLocked()) {
+            throw ValidationException::withMessages([
+                'insurance_receivable_id' => 'The claim is finished; its claim status can no longer be updated.',
             ]);
         }
     }

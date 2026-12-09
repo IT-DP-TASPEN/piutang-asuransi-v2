@@ -732,6 +732,7 @@ class ViewInsuranceReceivable extends ViewRecord
             ->visible(fn (): bool => (auth()->user()?->can('Create:ClaimStatusChangeRequest') ?? false)
                 && (auth()->user()?->can('Submit:ClaimStatusChangeRequest') ?? false)
                 && $this->getRecord()->isFormed()
+                && ! $this->getRecord()->isClaimStatusLocked()
                 && ! $this->hasOpenClaimStatusRequest())
             ->form([
                 TextInput::make('current_claim_status')
@@ -1059,6 +1060,8 @@ class ViewInsuranceReceivable extends ViewRecord
         return $user instanceof User
             && $request instanceof ClaimStatusChangeRequest
             && ! $this->getRecord()->isTerminal()
+            // A finished claim can still have its stale request rejected or returned, never approved.
+            && ($ability !== 'approve' || ! $this->getRecord()->isClaimStatusLocked())
             && $user->can($ability, $request);
     }
 }

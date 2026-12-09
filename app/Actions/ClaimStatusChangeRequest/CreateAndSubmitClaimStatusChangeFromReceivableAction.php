@@ -30,6 +30,7 @@ class CreateAndSubmitClaimStatusChangeFromReceivableAction
         return DB::transaction(function () use ($receivable, $user, $data): ClaimStatusChangeRequest {
             // Lock the receivable so two makers cannot both pass the single-open-request check.
             $receivable = InsuranceReceivable::query()->whereKey($receivable->getKey())->lockForUpdate()->firstOrFail();
+            $receivable->assertClaimStatusChangeable($data['to_claim_status_id'] ?? null);
 
             if ($receivable->claimStatusChangeRequests()
                 ->whereIn('status', [

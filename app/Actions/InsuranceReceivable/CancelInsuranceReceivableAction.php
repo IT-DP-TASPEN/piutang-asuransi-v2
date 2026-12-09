@@ -31,7 +31,7 @@ class CancelInsuranceReceivableAction
 
             if (! $insuranceReceivable->canCancelFailedInquiry()) {
                 throw ValidationException::withMessages([
-                    'system_status' => 'Only unresolved technical inquiry failures can be cancelled.',
+                    'system_status' => 'Only a draft or returned claim with a failed or pending re-inquiry can be cancelled.',
                 ]);
             }
 
@@ -48,7 +48,7 @@ class CancelInsuranceReceivableAction
                 event: 'technical_inquiry_failure_cancelled',
                 fromStatus: $fromWorkflowStatus,
                 toStatus: InsuranceReceivable::WORKFLOW_STATUS_CANCELLED,
-                description: "Insurance Receivable cancelled by user due to unresolved technical inquiry failure: {$notes}",
+                description: "Insurance Receivable cancelled by user: {$notes}",
                 metadata: [
                     'system_status' => $insuranceReceivable->system_status,
                 ],
